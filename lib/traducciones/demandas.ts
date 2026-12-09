@@ -1,4 +1,5 @@
 export const EN_DEMANDAS: Record<string, string> = {
+  "Ya has recibido ofertas para esta solicitud.": "You have already received bids for this request.",
   "Buscando proveedores para tu solicitud…": "Looking for providers for your request…",
   "1 proveedor avisado.": "1 provider notified.",
   "{count} proveedores avisados.": "{count} providers notified.",

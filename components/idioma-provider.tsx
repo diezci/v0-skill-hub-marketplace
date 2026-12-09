@@ -28,6 +28,13 @@ export function useT() {
   return useContext(IdiomaContext).t
 }
 
+// Standalone demos can translate their UI without reading an account or syncing its preferences.
+export function IdiomaLocal({ idioma, children }: { idioma: Idioma; children: React.ReactNode }) {
+  return <IdiomaContext.Provider value={{ idioma, cambiarIdioma: () => {}, t: (clave, params) => traducir(idioma, clave, params) }}>
+    {children}
+  </IdiomaContext.Provider>
+}
+
 // El idioma llega desde el servidor (leído de la cookie en el layout), no de un
 // useState con valor inicial: si se decidiera en el cliente, el primer render
 // saldría en español y cambiaría al hidratar.

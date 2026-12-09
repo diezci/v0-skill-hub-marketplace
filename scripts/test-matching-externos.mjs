@@ -134,7 +134,56 @@ test("una caída del proveedor se distingue de una búsqueda sin contactos", asy
 const solicitudId = "aa000000-0000-4000-8000-000000000001"
 const tokenBaja = "aa000000-0000-4000-8000-000000000002"
 const invitacionId = "aa000000-0000-4000-8000-000000000003"
-const invitacion = { categoria: servicio, ubicacion: "Calle Secreta 17, Madrid", solicitudId, tokenBaja, invitacionId, email: "INFO@TALLER-VERDE.ES" }
+const editado = { asunto: "Invitación de Diime para vuestro equipo", cuerpo: "Hola, equipo.\n\n¿Os interesaría revisar la solicitud de fontanería en Madrid?\n\nEquipo Diime <soporte@diime.es>\r\nhttps://diime.es · Tel. +34 910 000 000" }
+const invitacion = { ...editado, solicitudId, tokenBaja, invitacionId, email: "INFO@TALLER-VERDE.ES" }
+
+test("la IA redacta desde el contexto técnico del encargo y la actividad del negocio sin exponer texto privado", async () => {
+  const propuesto = { asunto: "Una solicitud de fontanería en Madrid", cuerpo: "Hola, equipo. Una persona busca reparar una válvula de retorno en Madrid. ¿Podríais valorar su solicitud en Diime?" }
+  const negocio = {
+    nombre: "taller-verde.es", categoria: "Fontanería", ubicacion: "Calle Florida 31, Madrid",
+    evidencia: "Fontanería para calentadores en Madrid. Escribe a María Domínguez en calle Arce 22. Tel. 610 111 221, info@taller-verde.es. https://taller-verde.es",
+    requisitos: "Reparar una válvula de retorno. Me llamo Ana. Calle Pez 63, 619 040 316. ana@personal.es",
+  }
+  const proveedor = simular({ seleccionar: () => propuesto })
+  assert.deepEqual(await proveedor.generarBorradorInvitacion(negocio), propuesto)
+  assert.equal(proveedor.consultas[0].nombre, "borrador_invitacion_proveedor")
+  assert.equal(proveedor.consultas[0].datos.negocio, "taller verde")
+  assert.ok(proveedor.consultas[0].datos.temasEncargo.includes("válvula de retorno"))
+  assert.doesNotMatch(JSON.stringify(proveedor.consultas[0].datos), /Florida|Pez|Ana|María|Domínguez|Arce|619|610|@|https/)
+  assert.equal(proveedor.entregas.length, 0)
+  for (const salida of [
+    { ...propuesto, cuerpo: "¿Buscas nuevos clientes? Únete a Diime para hacer crecer tu negocio." },
+    { ...propuesto, cuerpo: propuesto.cuerpo + " Os garantizamos el contrato." },
+    { ...propuesto, cuerpo: propuesto.cuerpo + " Escríbenos a diime@personal.es." },
+    { ...propuesto, cuerpo: propuesto.cuerpo + " La dirección es calle Pez 63." },
+    { ...propuesto, cuerpo: propuesto.cuerpo + " Más información en taller-ejemplo.co.uk." },
+    { ...propuesto, cuerpo: propuesto.cuerpo + " Llama al 610 111 221." },
+    { ...propuesto, cuerpo: propuesto.cuerpo + " https://diime.es · soporte@diime.es" },
+  ]) {
+    const invalido = simular({ seleccionar: () => salida })
+    await assert.rejects(invalido.generarBorradorInvitacion(negocio))
+    assert.equal(invalido.entregas.length, 0)
+  }
+  const caido = simular({ seleccionar: () => { throw Error("Fallo de la IA") } })
+  await assert.rejects(caido.generarBorradorInvitacion(negocio), /Fallo de la IA/)
+  assert.equal(caido.entregas.length, 0)
+})
+
+
+test("el preflight rechaza la misma configuración inválida que el transporte antes de enviar", async () => {
+  for (const env of [
+    { RESEND_API_KEY: " " }, { NEXT_PUBLIC_SITE_URL: "http://diime.es" },
+    { NEXT_PUBLIC_SITE_URL: "https://usuario@diime.es" }, { RESEND_FROM: "Diime <falso>" },
+    { RESEND_FROM: "Diime <equipo@diime.es>\r\nCc: otro" },
+  ]) {
+    const proveedor = simular({ env })
+    assert.equal(proveedor.transporteInvitacionesConfigurado(), false)
+    await assert.rejects(proveedor.enviarInvitacionExterna(invitacion))
+    assert.equal(proveedor.entregas.length, 0)
+  }
+  assert.equal(simular().transporteInvitacionesConfigurado(), true)
+  assert.equal(simular({ env: { RESEND_FROM: "equipo@diime.es" } }).transporteInvitacionesConfigurado(), true)
+})
 
 test("Resend usa un envío idempotente, registro con retorno a la demanda y baja de un clic", async () => {
   const proveedor = simular()
@@ -143,12 +192,23 @@ test("Resend usa un envío idempotente, registro con retorno a la demanda y baja
   const [mensaje, opciones] = proveedor.entregas[0]
   assert.deepEqual(proveedor.entregas[1], proveedor.entregas[0])
   assert.equal(mensaje.to, "info@taller-verde.es")
+  assert.equal(mensaje.subject, editado.asunto)
+  assert.equal(mensaje.text, editado.cuerpo + "\n\n" + proveedor.pieInvitacionExterna(solicitudId, tokenBaja))
+  assert.equal(proveedor.consultas.length, 0)
+  for (const invalido of [{ cuerpo: "" }, { asunto: "Diime\nBCC: tercero" }, { cuerpo: editado.cuerpo + "\u0007" }, { cuerpo: "x".repeat(3001) }, { asunto: "x".repeat(151) }]) {
+    await assert.rejects(proveedor.enviarInvitacionExterna({ ...invitacion, ...invalido }))
+  }
+  assert.equal(proveedor.entregas.length, 2)
   assert.match(opciones.idempotencyKey, new RegExp(invitacionId))
   assert.match(mensaje.headers["List-Unsubscribe"], new RegExp(tokenBaja))
   assert.equal(mensaje.headers["List-Unsubscribe-Post"], "List-Unsubscribe=One-Click")
   assert.match(decodeURIComponent(mensaje.text), new RegExp("/auth/registro\\?next=/demandas\\?solicitud=" + solicitudId))
   assert.doesNotMatch(mensaje.text, /Secreta/)
-  await assert.rejects(proveedor.enviarInvitacionExterna({ ...invitacion, email: "maria@taller-verde.es" }))
+  for (const email of ["maria@taller-verde.es", "contacto@gmail.com", "info@ajeno@taller-verde.es"]) {
+    assert.equal(proveedor.esBuzonProfesional(email), false)
+    await assert.rejects(proveedor.enviarInvitacionExterna({ ...invitacion, email }))
+  }
+  assert.equal(proveedor.esBuzonProfesional("INFO@TALLER-VERDE.ES"), true)
   await assert.rejects(proveedor.enviarInvitacionExterna({ ...invitacion, tokenBaja: "manipulado" }))
   const rechazo = simular({ enviar: () => ({ error: { name: "rate_limit" } }) })
   await assert.rejects(rechazo.enviarInvitacionExterna(invitacion), /Resend/)

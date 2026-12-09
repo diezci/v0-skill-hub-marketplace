@@ -4,12 +4,8 @@ import { Inter, Space_Grotesk } from "next/font/google"
 import "./globals.css"
 import "./native-launch.css"
 import { ThemeProvider } from "@/components/theme-provider"
-import { AppChrome } from "@/components/app-chrome"
-import { Toaster } from "@/components/ui/toaster"
-import { IdiomaProvider } from "@/components/idioma-provider"
+import { MarcoAplicacion } from "@/components/marco-aplicacion"
 import { idiomaActual } from "@/lib/i18n-servidor"
-import { RegistrarSW } from "@/components/registrar-sw"
-import { CapacitorBridge } from "@/components/capacitor-bridge"
 import { esEmpresasLocal, obtenerActorEmpresaLocal } from "@/lib/empresas/service"
 
 const inter = Inter({ subsets: ["latin"], variable: "--font-inter" })
@@ -79,14 +75,7 @@ export default async function RootLayout({
     <html lang={idioma} suppressHydrationWarning className={`${inter.variable} ${spaceGrotesk.variable} bg-background dark`}>
       <body className="font-sans antialiased">
         <ThemeProvider attribute="class" defaultTheme="dark" enableSystem disableTransitionOnChange>
-          <IdiomaProvider idioma={idioma}>
-            <div className="flex flex-col min-h-screen">
-              <AppChrome actorEmpresaLocal={actorEmpresaLocal}>{children}</AppChrome>
-            </div>
-            <Toaster />
-            <RegistrarSW />
-            <CapacitorBridge />
-          </IdiomaProvider>
+          <MarcoAplicacion idioma={idioma} actorEmpresaLocal={actorEmpresaLocal}>{children}</MarcoAplicacion>
         </ThemeProvider>
       </body>
     </html>

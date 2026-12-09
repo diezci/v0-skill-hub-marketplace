@@ -60,5 +60,6 @@ test("la tarjeta distingue la búsqueda, los avisos confirmados, la revisión y 
   assert.match(mostrar("revision", 0), /^Estamos comprobando/)
   assert.match(mostrar("revision", 2), /^2 proveedores avisados.*comprobando/)
   assert.equal(mostrar("terminado", 3), "3 proveedores avisados.")
+  assert.equal(mostrar("con_ofertas", 0), "Ya has recibido ofertas para esta solicitud.")
   assert.match(mostrar("terminado", 0), /^No hemos encontrado/)
 })

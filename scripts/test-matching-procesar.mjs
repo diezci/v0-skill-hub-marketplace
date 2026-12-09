@@ -7,7 +7,7 @@ const codigo = ts.transpileModule(readFileSync("lib/matching/procesar.ts", "utf8
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
 }).outputText
 
-function escenario(numeroInternos, numeroExternos, { errorBusqueda, errorEnvio, sinTrabajo } = {}) {
+function escenario(numeroInternos, numeroExternos, { errorBusqueda, errorEnvio, errorRedaccion, antiguo, sinTrabajo } = {}) {
   const destinos = [], enviados = [], busquedas = [], cierres = [], eventos = []
   const trabajo = { id: "sol", turno: "turno", categoria: "Fontanería", ubicacion: "Madrid",
     requisitos: "Reparar caldera. Contacto: ana@ejemplo.es", internosListos: false, externosListos: false }
@@ -21,7 +21,7 @@ function escenario(numeroInternos, numeroExternos, { errorBusqueda, errorEnvio, 
         if (!completado) {
           for (const candidato of args.p_candidatos.slice(0, 3 - destinos.length)) {
             destinos.push({ ...candidato, id: "destino" + destinos.length, categoria: trabajo.categoria, ubicacion: trabajo.ubicacion,
-              titulo: "Demanda", mensaje: "Nueva demanda", link: "/demandas", tokenBaja: "baja" })
+              titulo: "Demanda", mensaje: "Nueva demanda", link: "/demandas" })
           }
           if (interno) trabajo.internosListos = true
           else trabajo.externosListos = true
@@ -29,7 +29,8 @@ function escenario(numeroInternos, numeroExternos, { errorBusqueda, errorEnvio, 
         return { data: destinos.length }
       }
       case "matching_siguiente_envio":
-        return { data: destinos.find(d => !d.enviado && !args.p_excluir.includes(d.id)) ?? null }
+        if (antiguo && !args.p_excluir.includes("externo-antiguo")) return { data: { id: "externo-antiguo", email: "info@ejemplo.es" } }
+        return { data: destinos.find(d => d.usuarioId && !d.enviado && !args.p_excluir.includes(d.id)) ?? null }
       case "matching_confirmar_envio":
         destinos.find(d => d.id === args.p_destino).enviado = true
         return {}
@@ -43,18 +44,22 @@ function escenario(numeroInternos, numeroExternos, { errorBusqueda, errorEnvio, 
     "server-only": {},
     "@/lib/supabase/admin": { createAdminClient: () => admin },
     "@/lib/operaciones": { registrarEventoOperativo: async e => eventos.push(e) },
-    "@/lib/emails/enviar": { enviarAvisoPorEmail: async e => enviados.push(e.idempotencyKey) },
+    "@/lib/emails/enviar": { enviarAvisoPorEmail: async e => {
+      enviados.push(e.idempotencyKey)
+      if (errorEnvio && enviados.length === 1) throw Error("Fallo de entrega")
+    } },
     "./proveedores": { seleccionarProveedores: async () => Array.from({ length: numeroInternos }, (_, i) => ({ usuarioId: "prof" + i, email: null })) },
     "./externos": {
       buscarProveedoresExternos: async args => {
         busquedas.push(args)
         if (errorBusqueda && busquedas.length === 1) throw Error("Brave no disponible")
-        return Array.from({ length: numeroExternos }, (_, i) => ({ email: "info@empresa" + i + ".es" }))
+        return Array.from({ length: numeroExternos }, (_, i) => ({ nombre: "Empresa " + i, email: "info@empresa" + i + ".es", evidencia: "Instaladores acreditados" }))
       },
-      enviarInvitacionExterna: async args => {
-        enviados.push(args.invitacionId)
-        if (errorEnvio && enviados.filter(id => id === args.invitacionId).length === 1 && args.email === "info@empresa0.es") throw Error("Resend no disponible")
+      generarBorradorInvitacion: async args => {
+        if (errorRedaccion && args.nombre === "Empresa 0") throw Error("IA no disponible")
+        return { asunto: "Instalación en Madrid", cuerpo: "Invitación para revisar la solicitud en Diime." }
       },
+      enviarInvitacionExterna: () => assert.fail("Un worker no puede enviar una invitación externa"),
     },
   }
   const modulo = { exports: {} }
@@ -73,7 +78,8 @@ test("uno interno y dos externos con reservas, y ningún contacto si faltan evid
     const e = escenario(internos, externos)
     assert.equal((await e.ejecutar()).count, esperados)
     assert.doesNotMatch(e.busquedas[0].requisitos, /ana@/)
-    assert.equal(e.enviados.length, esperados)
+    assert.equal(e.enviados.length, internos)
+    assert.ok(e.destinos.filter(d => d.email).every(d => d.asunto && d.cuerpo && !d.enviado))
   }
 })
 test("una caída del buscador no pierde el aviso interno ni vuelve a enviarlo", async () => {
@@ -81,19 +87,33 @@ test("una caída del buscador no pierde el aviso interno ni vuelve a enviarlo", 
   assert.equal((await e.ejecutar()).success, false)
   assert.equal(e.enviados.length, 1)
   assert.equal((await e.ejecutar()).count, 3)
-  assert.equal(new Set(e.enviados).size, e.enviados.length)
+  assert.deepEqual(e.enviados, ["matching-interno/destino0"])
   assert.deepEqual(e.cierres, [true, false])
 })
 test("un fallo de entrega permite los otros envíos y solo reintenta el pendiente con la misma clave", async () => {
-  const e = escenario(0, 3, { errorEnvio: true })
+  const e = escenario(3, 0, { errorEnvio: true })
   assert.equal((await e.ejecutar()).success, false)
   assert.equal(e.enviados.length, 3)
   assert.equal((await e.ejecutar()).success, true)
-  assert.deepEqual(e.enviados, ["destino0", "destino1", "destino2", "destino0"])
-  assert.equal(e.busquedas.length, 1)
+  assert.deepEqual(e.enviados, [0, 1, 2, 0].map(i => "matching-interno/destino" + i))
+  assert.equal(e.busquedas.length, 0)
 })
 test("un trabajo ya reclamado no inicia búsquedas ni envíos", async () => {
   const e = escenario(3, 0, { sinTrabajo: true })
   assert.equal((await e.ejecutar()).procesado, false)
+  assert.deepEqual(e.enviados, [])
+})
+
+
+test("la falta de redacción conserva el candidato sin ningún envío", async () => {
+  const e = escenario(0, 2, { errorRedaccion: true })
+  assert.equal((await e.ejecutar()).count, 2)
+  assert.equal(e.destinos[0].asunto, undefined)
+  assert.ok(e.destinos[1].asunto)
+  assert.deepEqual(e.enviados, [])
+})
+test("un destino externo pendiente de una migración anterior tampoco se envía", async () => {
+  const e = escenario(0, 1, { antiguo: true })
+  assert.equal((await e.ejecutar()).success, false)
   assert.deepEqual(e.enviados, [])
 })

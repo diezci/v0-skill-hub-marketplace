@@ -1,4 +1,10 @@
 export const EN_ADMIN_SEGUIMIENTO: Record<string, string> = {
+  "Demostración con datos ficticios": "Demo with sample data",
+  "Cargando panel de invitaciones…": "Loading invitations…",
+  "Al enviar, el correo aparece en la bandeja de prueba de esta página. Puedes usar una dirección inventada. Al recargar se reinicia la demostración.": "When you send a message, it appears in the test inbox on this page. You can use a made-up address. Refreshing the page resets the demo.",
+  "Bandeja de prueba": "Test inbox",
+  "Aquí aparecerán los correos que envíes en la demostración.": "Messages you send in this demo will appear here.",
+  "Para {email}": "To {email}",
   "Pagos y devoluciones": "Payments and refunds",
   "Solicitudes y trabajos": "Requests and jobs",
   "Atención y verificaciones": "Support and verification",

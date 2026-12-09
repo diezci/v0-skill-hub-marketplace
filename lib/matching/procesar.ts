@@ -3,7 +3,7 @@ import { createAdminClient } from "@/lib/supabase/admin"
 import { enviarAvisoPorEmail } from "@/lib/emails/enviar"
 import { registrarEventoOperativo } from "@/lib/operaciones"
 import { seleccionarProveedores } from "./proveedores"
-import { buscarProveedoresExternos, enviarInvitacionExterna } from "./externos"
+import { buscarProveedoresExternos, generarBorradorInvitacion } from "./externos"
 
 type Trabajo = {
   id: string
@@ -14,14 +14,14 @@ type Trabajo = {
   internosListos: boolean
   externosListos: boolean
 }
-type Envio = {
+type AvisoInterno = {
   id: string
+  usuarioId: string
+  email: null
   titulo: string
   mensaje: string
   link: string
-  categoria: string
-  ubicacion: string | null
-} & ({ usuarioId: string; email: null } | { usuarioId: null; email: string; tokenBaja: string })
+}
 
 export async function procesarMatching(solicitudId?: string) {
   const admin = createAdminClient()
@@ -38,23 +38,19 @@ export async function procesarMatching(solicitudId?: string) {
   const intentados: string[] = []
   let envioFallido = false
   let fase = "seleccion_interna"
-  async function entregarPendientes() {
+  async function avisarInternos() {
     while (intentados.length < 3) {
-      const destino = await rpc<Envio | null>("matching_siguiente_envio", { ...turno, p_excluir: intentados })
+      const destino = await rpc<AvisoInterno | null>("matching_siguiente_envio", { ...turno, p_excluir: intentados })
       if (!destino) break
       intentados.push(destino.id)
       try {
-        if (destino.email !== null) {
-          await enviarInvitacionExterna({
-            invitacionId: destino.id, solicitudId: turno.p_solicitud, email: destino.email,
-            tokenBaja: destino.tokenBaja, categoria: destino.categoria, ubicacion: destino.ubicacion,
-          })
-        } else {
-          await enviarAvisoPorEmail({
-            usuarioId: destino.usuarioId, tipo: "demanda_nueva", titulo: destino.titulo,
-            mensaje: destino.mensaje, link: destino.link, idempotencyKey: `matching-interno/${destino.id}`,
-          })
-        }
+        // A database still using the older RPC may return external contacts.
+        // Never deliver them or acknowledge them from an automatic job.
+        if (destino.email !== null || !destino.usuarioId) throw new Error("Se requiere aprobación del administrador.")
+        await enviarAvisoPorEmail({
+          usuarioId: destino.usuarioId, tipo: "demanda_nueva", titulo: destino.titulo,
+          mensaje: destino.mensaje, link: destino.link, idempotencyKey: `matching-interno/${destino.id}`,
+        })
         await rpc("matching_confirmar_envio", { ...turno, p_destino: destino.id })
       } catch {
         envioFallido = true
@@ -66,7 +62,7 @@ export async function procesarMatching(solicitudId?: string) {
     const internos = trabajo.internosListos ? [] : await seleccionarProveedores(admin, trabajo.id)
     let count = await rpc<number>("matching_preparar", { ...turno, p_fase: "internos", p_candidatos: internos })
     // Deliver registered providers' notices even if web search is temporarily unavailable.
-    await entregarPendientes()
+    await avisarInternos()
     if (count < 3 && !trabajo.externosListos) {
       fase = "busqueda_externa"
       const externos = await buscarProveedoresExternos({
@@ -75,9 +71,20 @@ export async function procesarMatching(solicitudId?: string) {
         // Keep reserves if a candidate has opted out or already has an account.
         limite: (3 - count) * 2,
       })
-      count = await rpc<number>("matching_preparar", { ...turno, p_fase: "externos", p_candidatos: externos })
-      fase = "envio"
-      await entregarPendientes()
+      fase = "redaccion_invitaciones"
+      const borradores = await Promise.all(externos.map(async (candidato) => {
+        try {
+          const borrador = await generarBorradorInvitacion({
+            categoria: trabajo.categoria, ubicacion: trabajo.ubicacion, requisitos: trabajo.requisitos,
+            nombre: candidato.nombre, evidencia: candidato.evidencia,
+          })
+          return { ...candidato, ...borrador }
+        } catch {
+          // Keep the verified contact so the admin panel can retry writing its draft.
+          return candidato
+        }
+      }))
+      count = await rpc<number>("matching_preparar", { ...turno, p_fase: "externos", p_candidatos: borradores })
     }
     if (envioFallido) { fase = "envio"; throw new Error("Entrega pendiente") }
     await rpc("matching_cerrar", { ...turno, p_error: false })
