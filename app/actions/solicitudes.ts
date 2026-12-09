@@ -227,6 +227,9 @@ export async function crearSolicitud(formData: {
     try {
       const resultado = await buscarYEnviarInvitaciones(data.id)
       if (resultado?.error) console.error("[avisos] No se enviaron las invitaciones:", resultado.error)
+      // New publications also recover older attempts between scheduled sweeps.
+      const { procesarMatching } = await import("@/lib/matching/procesar")
+      await procesarMatching()
     } catch (error) {
       console.error("[avisos] Falló el envío de invitaciones:", error)
     }

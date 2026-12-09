@@ -12,7 +12,7 @@ Cuando quedan plazas, Diime consulta Brave Search por servicio y provincia. Cont
 - Configura `OPENAI_API_KEY` para el asistente y la selección. `DIIME_IA_MODELO` admite otro modelo de OpenAI compatible con Structured Outputs. El valor predeterminado es `gpt-4.1-mini`.
 - Configura `BRAVE_SEARCH_API_KEY` para búsqueda web, `RESEND_API_KEY` y un `RESEND_FROM` verificado para enviar invitaciones. Usa el `NEXT_PUBLIC_SITE_URL` del entorno para los enlaces de alta y baja.
 - El procesamiento utiliza `SUPABASE_SERVICE_ROLE_KEY`. El programador llama a `/api/cron/matching` con `Authorization: Bearer <CRON_SECRET>`. Las claves de IA, búsqueda y correo se usan únicamente en el servidor.
-- La rama configura un reintento cada diez minutos en Vercel. Esta frecuencia requiere un plan de Vercel que la admita. En otro alojamiento, programa la misma llamada autenticada.
+- La publicación inicia el emparejamiento inmediatamente y permite recuperar otro trabajo pendiente. Vercel hace además un barrido diario de la cola (programado a las 05:15 UTC). La cadencia diaria es compatible con el plan Hobby del proyecto.
 
 Las entregas tienen una clave de idempotencia por destino. Un correo externo puede darse de baja sin cuenta y tiene un intervalo mínimo de 30 días entre primeros intentos. Un fallo de servicio deja la solicitud en cola y registra un evento operativo `matching_pendiente`. Cuando una entrega queda sin confirmar fuera de la ventana segura de reintento del proveedor de correo, pasa a revisión. El operador puede contrastarla en Resend antes de tomar una decisión.
 
