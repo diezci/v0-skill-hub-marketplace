@@ -39,11 +39,12 @@ export const datosInicialesPerfil = {
   }
 
 export type DatosLegalesEmpresa = { razonSocial: string; cif: string; domicilio: string }
-export type DatosPerfilProfesional = typeof datosInicialesPerfil & { datos_empresa?: DatosLegalesEmpresa }
+export type DatosPerfilProfesional = typeof datosInicialesPerfil & { datos_empresa?: DatosLegalesEmpresa; web_empresa?: string }
 export interface AdaptadorPerfilProfesional {
   identidad: string
   datos: DatosPerfilProfesional
   equipo: ReactNode
+  gestionEmpresa?: ReactNode
   guardar: (datos: DatosPerfilProfesional) => Promise<{ error?: string }>
   subirImagen: (file: File, tipo: "logo" | "portada" | "portfolio") => Promise<{ url: string } | null>
   obtenerPortfolio: () => Promise<{data?: any[]; error?: string}>

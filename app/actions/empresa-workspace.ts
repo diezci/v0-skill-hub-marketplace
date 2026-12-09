@@ -1,5 +1,6 @@
 "use server"
 
+import { cargoRepresentacionValido } from "@/lib/empresas/representacion"
 import { revalidatePath } from "next/cache"
 import { EMPRESA_ESPECIALIZADA_HABILITADA, MENSAJE_ALTA_EMPRESA_PAUSADA } from "@/lib/producto"
 import { validarAdjuntosEntrega } from "@/lib/entregas"
@@ -109,6 +110,7 @@ export async function aceptarInvitacionEmpresa(token: string): Promise<Resultado
   return ejecutar((actor) => empresaLocalStore.aceptarInvitacion(actor, token))
 }
 export async function solicitarVerificacionEmpresa(formData: FormData): Promise<ResultadoEmpresa> {
+  if (!cargoRepresentacionValido(formData.get("cargoLegal"))) return { error: "Selecciona un cargo o título de representación válido." }
   if (!esEmpresasLocal()) {
     const documento = formData.get("documento")
     if (!(documento instanceof File) || documento.size < 6 || documento.size > 5 * 1024 * 1024) return { error: "Adjunta un documento PDF de hasta 5 MB." }
@@ -145,9 +147,9 @@ export async function revisarVerificacionEmpresa(input: { decision: "verificada"
 }
 
 export async function obtenerVerificacionesEmpresas(): Promise<ResultadoEmpresa<VerificacionEmpresaAdmin[]>> {
-  const resultado = await rpcEmpresa<(Parameters<typeof verificacionReal>[0] & { empresa_id: string; empresa_nombre: string; cif: string })[]>("empresa_verificaciones_listar")
+  const resultado = await rpcEmpresa<(Parameters<typeof verificacionReal>[0] & { empresa_id: string; empresa_nombre: string; cif: string; identidad_cobros_pendiente?: boolean; cif_cobros_anterior?: string; stripe_account_id?: string })[]>("empresa_verificaciones_listar")
   if (resultado.error) return { error: resultado.error }
-  return { data: (resultado.data || []).map((row) => ({ ...verificacionReal(row), empresaId: row.empresa_id, empresaNombre: row.empresa_nombre, nif: row.cif })) }
+  return { data: (resultado.data || []).map((row) => ({ ...verificacionReal(row), empresaId: row.empresa_id, empresaNombre: row.empresa_nombre, nif: row.cif, identidadCobrosPendiente: row.identidad_cobros_pendiente === true, cifCobrosAnterior: row.cif_cobros_anterior, cuentaStripe: row.stripe_account_id })) }
 }
 
 // La consola global de Diime aplica siempre la autorización real de plataforma.
@@ -162,6 +164,19 @@ export async function retirarVerificacionEmpresa(input: { empresaId: string; ver
 }
 
 export async function descargarVerificacionEmpresa(empresaId: string): Promise<ResultadoEmpresa<{ nombre: string; base64: string }>> {
+  if (esEmpresasLocal()) {
+    try {
+      const actor = await obtenerActorEmpresaLocal()
+      const espacio = await empresaLocalStore.espacio(actor)
+      if (espacio.error || !espacio.data) return { error: espacio.error || "No hay documentación disponible para esta empresa." }
+      if (espacio.data.empresa.id !== empresaId) return { error: "No tienes acceso al documento de representación" }
+      const documento = await empresaLocalStore.documentoVerificacion(actor)
+      if (documento.error || !documento.data) return { error: documento.error || "No hay documentación disponible para esta empresa." }
+      return { data: { nombre: documento.data.nombre, base64: Buffer.from(documento.data.contenido).toString("base64") } }
+    } catch (error) {
+      return { error: error instanceof Error ? error.message : "No se pudo descargar el documento." }
+    }
+  }
   const resultado = await rpcEmpresa<{ nombre: string; base64: string } | null>("empresa_verificacion_documento", { p_empresa_id: empresaId })
   if (resultado.error) return { error: resultado.error }
   return resultado.data ? { data: resultado.data } : { error: "No hay documentación disponible para esta empresa." }

@@ -1,40 +1,61 @@
 import assert from 'node:assert/strict'
-import {readFileSync} from 'node:fs'
-import vm from 'node:vm'
-import ts from 'typescript'
+import { after, afterEach, before, beforeEach, test } from 'node:test'
+import { prepararMatching, ids } from '../supabase/tests/fixtures/matching-candidatos.mjs'
 
-const source=readFileSync(new URL('../app/actions/invitaciones.ts',import.meta.url),'utf8')
-const code=ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText
-const people=[
- {id:'eligible',disponible:true,categorias_interes:['Electricidad'],provincias_cobertura:['Ceuta']},
- {id:'unavailable',disponible:false,categorias_interes:['Electricidad'],provincias_cobertura:['Ceuta']},
- {id:'legacy-null',disponible:null,categorias_interes:['Electricidad'],provincias_cobertura:['Ceuta']},
- {id:'deleted',disponible:false,categorias_interes:[],provincias_cobertura:[]},
- {id:'other-category',disponible:true,categorias_interes:['Pintura y decoración'],provincias_cobertura:['Ceuta']},
- {id:'other-province',disponible:true,categorias_interes:['Electricidad'],provincias_cobertura:['Madrid']},
- {id:'owner',disponible:true,categorias_interes:['Electricidad'],provincias_cobertura:['Ceuta']},
-]
-let assertions=0
-for(const active of [true,false]){
- const notifications=[],emails=[],module={exports:{}}
- const current=people.map(p=>({...p,disponible:p.id==='eligible'?active:p.disponible}))
- const client={auth:{getUser:async()=>({data:{user:{id:'owner'}}})},from(table){
-  let result=table==='profesionales'?current:[{id:'request',cliente_id:'owner',estado:'abierta',titulo:'QA electricidad',ubicacion:'Ceuta',categorias:{nombre:'Electricidad'}}]
-  const query={select(){return query},eq(key,value){result=result.filter(p=>p[key]===value);return query},contains(key,values){result=result.filter(p=>values.every(v=>p[key]?.includes(v)));return query},maybeSingle:async()=>({data:result[0]??null,error:null}),then(resolve,reject){return Promise.resolve({data:result,error:null}).then(resolve,reject)}};return query
- }}
- const dependencies={
-  '@/lib/supabase/server':{createClient:async()=>client},
-  '@/lib/supabase/admin':{createAdminClient:()=>({from:()=>({insert:async rows=>{notifications.push(...rows);return{error:null}}})})},
-  '@/lib/i18n-servidor':{textoServidor:async text=>text},
-  '@/lib/filtros-notificaciones':{encajaEnPresupuestoDeAvisos:()=>true},
-  '@/lib/utils':{formatearRangoPresupuesto:()=>'A convenir'},
-  '@/lib/notificaciones-contexto':{construirLinkNotificacion:()=>'/demandas?solicitud=request'},
-  '@/lib/emails/enviar':{enviarAvisoPorEmail:async data=>emails.push(data)},
- }
- vm.runInNewContext(code,{module,exports:module.exports,require:name=>{assert.ok(dependencies[name],name);return dependencies[name]},console},{filename:'app/actions/invitaciones.ts'})
- const result=await module.exports.buscarYEnviarInvitaciones('request')
- assert.deepEqual(notifications.map(n=>n.usuario_id),active?['eligible']:[]);assertions++
- assert.deepEqual(emails.map(n=>n.usuarioId),active?['eligible']:[]);assertions++
- assert.equal(result.success===true,active);assertions++
+let fixture
+before(async () => { fixture = await prepararMatching() })
+beforeEach(async () => {
+  await fixture.db.exec('begin')
+  await fixture.altaProfesional()
+})
+afterEach(async () => { await fixture.db.exec('rollback') })
+after(async () => { await fixture.db.close() })
+
+const elegible = [{ usuario_id: ids.personal, empresa_id: null }]
+test('recupera un profesional disponible con la categoría y provincia de la solicitud', async () => {
+  assert.deepEqual(await fixture.candidatos(), elegible)
+  await fixture.db.query("update solicitudes set ubicacion = 'Alcalá de Henares, MADRID'")
+  assert.deepEqual(await fixture.candidatos(), elegible)
+})
+
+for (const [motivo, cambio] of [
+  ['no disponible', 'update profesionales set disponible = false'],
+  ['disponibilidad antigua sin definir', 'update profesionales set disponible = null'],
+  ['categoría distinta', "update profesionales set categorias_interes = array['Pintura y decoración']"],
+  ['provincia distinta', "update profesionales set provincias_cobertura = array['Ceuta']"],
+  ['sin provincia', "update profesionales set provincias_cobertura = '{}'"],
+  ['presupuesto insuficiente', 'update profesionales set presupuesto_min_interes = 2001'],
+  ['presupuesto excesivo', 'update profesionales set presupuesto_max_interes = 999'],
+  ['perfil sin verificar', 'update profiles set verificado = false where id = $1'],
+  ['cuenta eliminada', 'update profiles set cuenta_eliminada = now() where id = $1'],
+  ['cuenta suspendida', 'insert into cuenta_restricciones values ($1, true)'],
+  ['solicitud cerrada', "update solicitudes set estado = 'cerrada'"],
+  ['oferta previa', "insert into ofertas(solicitud_id, profesional_id, precio, tiempo_estimado, descripcion) select id, $1, 1000, 1, 'Oferta previa' from solicitudes"],
+]) {
+  test('excluye ' + motivo, async () => {
+    await fixture.db.query(cambio, cambio.includes('$1') ? [ids.personal] : [])
+    assert.deepEqual(await fixture.candidatos(), [])
+  })
 }
-console.log(`OK: ${assertions} assertions; eligible, unavailable, null, deleted, category, province and self exclusions`)
+
+test('ni el autor ni el cliente de una demanda pueden recibirla como profesional', async () => {
+  await fixture.altaProfesional(ids.actor)
+  await fixture.altaProfesional(ids.cliente)
+  assert.deepEqual(await fixture.candidatos(), elegible)
+})
+
+test('permite presupuesto desconocido y respeta el máximo de demandas antiguas con una sola cifra', async () => {
+  await fixture.db.exec('update solicitudes set presupuesto_min = 500, presupuesto_max = null; update profesionales set presupuesto_min_interes = 600')
+  assert.deepEqual(await fixture.candidatos(), [])
+  await fixture.db.exec('update solicitudes set presupuesto_min = null')
+  assert.deepEqual(await fixture.candidatos(), elegible)
+})
+
+test('sólo service_role puede ejecutar la consulta privada de candidatos', async () => {
+  for (const [role, permitido] of [['anon', false], ['authenticated', false], ['service_role', true]]) {
+    const { rows } = await fixture.db.query("select has_function_privilege($1, 'public.matching_candidatos_demanda(uuid)', 'execute') permitido", [role])
+    assert.equal(rows[0].permitido, permitido, role)
+  }
+  await fixture.db.exec('set local role service_role')
+  assert.deepEqual(await fixture.candidatos(), elegible)
+})

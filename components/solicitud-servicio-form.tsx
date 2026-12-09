@@ -32,6 +32,8 @@ import {
 } from "@/lib/urgencias"
 import { PROVINCIAS_ES } from "@/lib/provincias"
 import { createClient } from "@/lib/supabase/client"
+import { AsistenteSolicitud } from "@/components/asistente-solicitud"
+import type { CamposAsistente } from "@/lib/ia/asistente-solicitud"
 import { SolicitudServicioAcceso } from "@/components/solicitud-servicio-acceso"
 import { ModalidadPagoSelector, PlanHitosEditor } from "@/components/hitos/plan-hitos-editor"
 import { hitosBorradorSchema } from "@/lib/hitos-borrador-ui"
@@ -302,6 +304,13 @@ const SolicitudServicioForm = ({ embedded = false, usuarioId }: Props) => {
   if (!borradorPreparado) return <p role="status" className="p-6 text-center text-muted-foreground">{t("Preparando el cuestionario…")}</p>
 
   const formContent = (
+    <>
+      <AsistenteSolicitud usuarioId={usuarioId} leer={form.getValues} disabled={isSubmitting} aplicar={(cambios) => {
+        for (const campo of Object.keys(cambios) as (keyof CamposAsistente)[]) {
+          const valor = cambios[campo]
+          if (valor !== undefined) form.setValue(campo, valor, { shouldDirty: true, shouldValidate: true })
+        }
+      }} />
     <Form {...form}>
       <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-6">
         {borradorRecuperado && <p role="status" className="text-sm text-muted-foreground">{t("Borrador recuperado. Revísalo antes de publicar.")}</p>}
@@ -503,6 +512,7 @@ const SolicitudServicioForm = ({ embedded = false, usuarioId }: Props) => {
         </Button>
       </form>
     </Form>
+    </>
   )
 
   if (embedded) {

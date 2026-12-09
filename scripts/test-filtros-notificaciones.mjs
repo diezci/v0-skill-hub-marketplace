@@ -39,12 +39,10 @@ assert.equal(esRangoPresupuestoValido(600, 300), false)
 assert.equal(esRangoPresupuestoValido(-1, 300), false)
 assert.equal(esRangoPresupuestoValido(0, Number.POSITIVE_INFINITY), false)
 
-// Contrato estático mínimo: protege el cableado que el helper aislado no puede
-// cubrir y mantiene el tope de UI/servidor sincronizado con la migración.
+// La elegibilidad real de particulares y empresas se comprueba ejecutando la
+// RPC en test-avisos-disponibilidad.mjs y test-empresa-avisos-demanda.mjs.
 const invitaciones = readFileSync(new URL("../app/actions/invitaciones.ts", import.meta.url), "utf8")
-assert.match(invitaciones, /presupuesto_min, presupuesto_max/)
-assert.match(invitaciones, /presupuesto_min_interes, presupuesto_max_interes/)
-assert.match(invitaciones, /encajaEnPresupuestoDeAvisos\(/)
+assert.match(invitaciones, /procesarMatching\(solicitudId\)/)
 
 const solicitudes = readFileSync(new URL("../app/actions/solicitudes.ts", import.meta.url), "utf8")
 assert.match(solicitudes, /import \{ after \} from "next\/server"/)

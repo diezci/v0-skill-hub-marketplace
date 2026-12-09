@@ -189,14 +189,17 @@ test('solicitudes fijan proveedor y cliente, y el perfil comercial no reescribe 
 test('cobertura explícita admite todo el catálogo y rechaza valores ajenos sin reescribir el perfil', async () => {
   const store = await nuevo()
   const empresa = (await store.publica('reformas-garcia')).empresa
-  correcto(await store.guardarPerfil(actores.owner, { ...empresa, provincias: PROVINCIAS_ES, servicios: CATEGORIAS_SERVICIO_NOMBRES }))
+  // The previous editor sends only these fields; the professional editor keeps
+  // its independent public location (covered below).
+  const anterior = { nombre: empresa.nombre, descripcion: empresa.descripcion, web: empresa.web, ubicacion: empresa.ubicacion }
+  correcto(await store.guardarPerfil(actores.owner, { ...anterior, provincias: PROVINCIAS_ES, servicios: CATEGORIAS_SERVICIO_NOMBRES }))
   const saved = (await store.publica('reformas-garcia')).empresa
   assert.deepEqual(saved.provincias, PROVINCIAS_ES)
   assert.deepEqual(saved.servicios, CATEGORIAS_SERVICIO_NOMBRES)
   assert.equal(saved.ubicacion, PROVINCIAS_ES.join(', '))
   assert.equal(saved.razonSocial, empresa.razonSocial)
-  error(await store.guardarPerfil(actores.owner, { ...empresa, provincias: ['Alcobendas'], servicios: ['Fontanería'] }), /provincia válida/)
-  error(await store.guardarPerfil(actores.owner, { ...empresa, provincias: ['Madrid'], servicios: ['Reformas y Construcción'] }), /servicio válido/)
+  error(await store.guardarPerfil(actores.owner, { ...anterior, provincias: ['Alcobendas'], servicios: ['Fontanería'] }), /provincia válida/)
+  error(await store.guardarPerfil(actores.owner, { ...anterior, provincias: ['Madrid'], servicios: ['Reformas y Construcción'] }), /servicio válido/)
   assert.deepEqual((await store.publica('reformas-garcia')).empresa.provincias, PROVINCIAS_ES)
 })
 
@@ -247,29 +250,31 @@ test('perfil profesional de empresa persiste completo sin confundir ubicación y
 })
 
 
-test('domicilio empresarial persiste separado de identidad y cobertura, con privacidad y validación', async () => {
+test('datos legales: dirección comprobada, identidad principal y recarga sin cambios perdidos', async () => {
   const store = await nuevo()
   const empresa = correcto(await store.espacio(actores.owner)).empresa
-  const domicilio = 'Calle Ejemplo 12, 2.º A\n48001 Bilbao, Bizkaia'
-  const input = { ...empresa, nombre: 'Nueva marca', domicilio: `  ${domicilio}  `, provincias: ['Bizkaia'], servicios: ['Fontanería'], ubicacion: 'Madrid' }
-  correcto(await store.guardarPerfil(actores.ana, input))
+  const anteriores = { razonSocial: empresa.razonSocial, cif: empresa.nif, domicilio: empresa.domicilio || '' }
+  const domicilio = 'CALLE EJEMPLO 12, Bilbao, 48001, Bizkaia, España'
+  const comprobada = { id: 'portal-prueba', domicilio, comprobadoEn: new Date().toISOString() }
+  const input = { ...anteriores, domicilio, anteriores, comprobada }
+  error(await store.guardarDatosLegales(actores.mario, input), /permiso/)
+  error(await store.guardarDatosLegales(actores.ana, { ...input, razonSocial: 'Otra entidad SL' }), /principal/)
+  error(await store.guardarDatosLegales(actores.owner, { ...input, comprobada: null }), /Busca y selecciona/)
+  correcto(await store.guardarDatosLegales(actores.ana, input))
   const reloaded = new EmpresaLocalStore(store.directorio)
-  const saved = correcto(await reloaded.espacio(actores.owner)).empresa
-  const publicCompany = (await reloaded.publica(empresa.id)).empresa
+  let saved = correcto(await reloaded.espacio(actores.owner)).empresa
   assert.equal(saved.domicilio, domicilio)
-  assert.equal(publicCompany.domicilio, domicilio)
-  assert.equal(publicCompany.nif, empresa.nif)
-  assert.equal(publicCompany.razonSocial, empresa.razonSocial)
-  assert.equal(saved.ubicacion, 'Madrid')
-  assert.deepEqual(saved.provincias, ['Bizkaia'])
-  const { domicilio: omitted, ...old } = input
-  correcto(await store.guardarPerfil(actores.owner, old))
-  assert.equal(correcto(await reloaded.espacio(actores.owner)).empresa.domicilio, domicilio)
-  for (const bad of [null, 123, [], 'x'.repeat(501), 'x\u0001y', 'x\ty']) error(await store.guardarPerfil(actores.owner, {...input, domicilio: bad}), /domicilio/)
-  error(await store.guardarPerfil(actores.mario, input), /permiso/)
-  correcto(await store.guardarPerfil(actores.owner, {...input, domicilio: '', nif: 'B99999999', razonSocial: 'Otra entidad'}))
-  const final = correcto(await store.espacio(actores.owner)).empresa
-  assert.equal(final.domicilio, '')
-  assert.equal(final.nif, empresa.nif)
-  assert.equal(final.razonSocial, empresa.razonSocial)
+  assert.equal(saved.domicilioComprobadoEn, comprobada.comprobadoEn)
+  assert.equal(saved.nif, empresa.nif)
+  assert.equal(saved.razonSocial, empresa.razonSocial)
+  assert.equal(saved.estadoVerificacion, empresa.estadoVerificacion)
+  error(await store.guardarDatosLegales(actores.owner, input), /han cambiado/)
+  error(await store.guardarPerfil(actores.owner, { ...empresa, domicilio: 'Dirección inventada' }), /Datos legales/)
+  correcto(await store.guardarDatosLegales(actores.owner, { ...input, razonSocial: 'Razón social corregida SL', cif: 'B11111111', anteriores: { ...anteriores, domicilio } }))
+  saved = correcto(await reloaded.espacio(actores.owner)).empresa
+  assert.equal(saved.nif, 'B11111111')
+  assert.equal(saved.razonSocial, 'Razón social corregida SL')
+  assert.equal(saved.estadoVerificacion, 'requiere_informacion')
+  correcto(await store.guardarDatosLegales(actores.owner, { ...input, razonSocial: saved.razonSocial, cif: saved.nif, domicilio: '', comprobada: null, anteriores: { razonSocial: saved.razonSocial, cif: saved.nif, domicilio } }))
+  assert.equal(correcto(await store.espacio(actores.owner)).empresa.domicilioComprobadoEn, undefined)
 })

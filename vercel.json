@@ -3,6 +3,10 @@
     {
       "path": "/api/cron/operaciones",
       "schedule": "0 7 * * *"
+    },
+    {
+      "path": "/api/cron/matching",
+      "schedule": "*/10 * * * *"
     }
   ]
 }

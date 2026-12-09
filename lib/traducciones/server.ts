@@ -1,4 +1,7 @@
 export const EN_SERVER: Record<string, string> = {
+  "Turno de matching no vigente": "The matching job is no longer active",
+  "Fase de matching inválida": "Invalid matching stage",
+  "No se pudo guardar la categoría de la solicitud.": "The request category could not be saved.",
   "El usuario reportado no participa en el trabajo seleccionado": "The reported user does not participate in the selected job",
   "La incidencia no existe.": "The report does not exist.",
   "Solo puedes asociar una incidencia a un trabajo en el que participas": "You can only link a report to a job you participate in",

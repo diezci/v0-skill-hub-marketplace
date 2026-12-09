@@ -23,7 +23,7 @@ function setup(options = {}) {
   const user = options.unauthenticated ? null : { id: options.actor || 'replacement-customer' }
   const side = options.side || 'cliente'
   const job = {
-    titulo: 'Encargo de empresa', estado: 'entregado',
+    titulo: 'Encargo de empresa', estado: 'entregado', modalidad_pago: 'unico',
     cliente_id: 'original-customer', profesional_id: 'original-provider',
     empresa_cliente_id: 'customer-company', empresa_proveedora_id: 'provider-company',
     operador_cliente_id: 'replacement-customer', operador_proveedor_id: 'replacement-provider',
@@ -63,6 +63,11 @@ function setup(options = {}) {
       eq(key, value) { filters.push([key, value]); return chain },
       in(key, values) { assert.equal(key, 'id'); ids = values; return chain },
       is(key, value) { assert.equal(key, 'cuenta_eliminada'); assert.equal(value, null); return chain },
+      async single() {
+        const r = await result()
+        assert.equal(r.data?.length, 1, 'Expected exactly one row')
+        return { ...r, data: r.data[0] }
+      },
       async maybeSingle() { const r = await result(); return { ...r, data: r.data?.[0] ?? null } },
       async insert(data) { writes.push({ table, data }); return { error: null } },
       then(resolve, reject) { return result().then(resolve, reject) },

@@ -97,6 +97,7 @@ function fixture(account = user) {
   const form = { handleSubmit: (fn) => fn, control: {}, reset: (value) => { if (value) formValues = value }, getValues: () => formValues, watch: key => typeof key === "string" ? formValues[key] : ({ unsubscribe() {} }), setValue: (key, value) => { formValues[key] = value } }
   const { default: Component } = load("components/solicitud-servicio-form.tsx", {
     react: hooks, "react/jsx-runtime": jsx, zod: z,
+    "@/components/asistente-solicitud": { AsistenteSolicitud: "RequestAssistant" },
     "@/components/selector-identidad-empresa": { SelectorIdentidadEmpresa: "Identity" },
     "@/components/idioma-provider": { useT: () => (key, params) => key.replace(/\{(\w+)\}/g, (match, name) => params?.[name] ?? match) },
     "@hookform/resolvers/zod": { zodResolver: () => ({}) },

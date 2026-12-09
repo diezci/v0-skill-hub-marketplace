@@ -22,6 +22,9 @@ const excepciones = new Set()
 // These assertions run only while applying migrations, outside any product
 // function. They abort an unsafe source rewrite and cannot be returned by RPC.
 const migrationOnlyAssertions = new Set([
+  "Expected company verification lock",
+  "Expected profile permission check and legacy address assignment",
+  "Expected workspace address projection",
   "Expected exactly one existing workspace offer projection; migration aborted",
   "Expected exactly one original company-message notification query",
   "Expected the reviewed company notification function exactly once",
@@ -39,7 +42,11 @@ for (const dir of ["scripts", "supabase/migrations"]) {
     // reachable from a product RPC or shown to an end user.
     if (file.endsWith(".template.sql")) continue
     const source = fs.readFileSync(path.join(dir, file), "utf8")
-    for (const match of source.matchAll(/raise\s+exception\s+'((?:''|[^'])*)'/gi)) {
+    // Dynamic DDL quotes its SQL exception messages a second time.
+    for (const match of source.matchAll(/raise\s+exception\s+''([^'\n]+)''/gi)) {
+      excepciones.add(match[1])
+    }
+    for (const match of source.matchAll(/raise\s+exception\s+'((?:''|[^'])+)'/gi)) {
       const message = match[1].replaceAll("''", "'")
       if (!migrationOnlyAssertions.has(message)) excepciones.add(message)
     }

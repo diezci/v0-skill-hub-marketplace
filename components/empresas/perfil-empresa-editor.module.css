@@ -1,0 +1,8 @@
+.editor {
+  min-width: 0;
+}
+
+/* Cards, cover, avatar and tabs use the shared professional profile styles. */
+.editor [data-company-section] {
+  scroll-margin-top: calc(var(--diime-safe-top, 0px) + 6rem);
+}

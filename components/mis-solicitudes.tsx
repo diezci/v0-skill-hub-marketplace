@@ -10,6 +10,7 @@ import { calendarContractDate } from "@/lib/calendar-work-dates"
 import { IdentidadEmpresa } from "@/components/identidad-empresa"
 import { useT, useIdioma } from "@/components/idioma-provider"
 import { localeDe } from "@/lib/i18n"
+import { textoEstadoMatching } from "@/lib/matching/estado-cliente"
 
 import { useState, useEffect, useRef, Suspense } from "react"
 import { useNotificacionesSeccion } from "@/hooks/use-notificaciones-seccion"
@@ -639,6 +640,7 @@ function MisSolicitudesContenido() {
               )
               const terminosBloqueados =
                 solicitud.trabajo && solicitud.trabajo.estado !== "cancelado"
+              const estadoMatching = textoEstadoMatching(solicitud.matching, t)
               return (
               <Card key={solicitud.id} id={`solicitud-${solicitud.id}`} tabIndex={-1} className={`scroll-mt-24 overflow-hidden ${estiloAviso(solicitud)}`}>
                 <CardHeader className="pb-3">
@@ -656,6 +658,7 @@ function MisSolicitudesContenido() {
                         </span>
                         <PlazoNecesidad valor={solicitud.urgencia} fecha={solicitud.fecha_necesaria} />
                       </div>
+                      {estadoMatching && <p className="text-sm text-muted-foreground">{estadoMatching}</p>}
                     </div>
                     <div className="text-left sm:text-right">
                       <Badge variant="secondary" className="mb-1">

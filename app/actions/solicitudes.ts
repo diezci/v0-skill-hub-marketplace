@@ -2,6 +2,7 @@
 
 import { construirLinkNotificacion } from "@/lib/notificaciones-contexto"
 import { textoServidor } from "@/lib/i18n-servidor"
+import type { EstadoMatchingCliente } from "@/lib/matching/estado-cliente"
 
 import { createAdminClient } from "@/lib/supabase/admin"
 
@@ -187,6 +188,8 @@ export async function crearSolicitud(formData: {
     }
   }
 
+  if (!categoria_uuid) return { error: await textoServidor("No se pudo guardar la categoría de la solicitud.") }
+
   const { data, error } = await supabase
     .from("solicitudes")
     .insert({
@@ -217,8 +220,6 @@ export async function crearSolicitud(formData: {
     console.error("[v0] Error creating solicitud:", error)
     return { error: await textoServidor(error.message) }
   }
-
-  console.log("[v0] Solicitud created successfully:", data)
 
   // Se ejecuta después de responder, pero queda registrado en el ciclo de vida
   // del servidor para que Vercel no corte la búsqueda ni los correos a mitad.
@@ -759,12 +760,14 @@ export async function obtenerSolicitudesPorUsuario() {
 
   console.log("[v0] Found solicitudes for user:", solicitudes?.length || 0)
 
-  const mapaCategorias = await obtenerMapaCategorias(
-    supabase,
-    (solicitudes || []).map((s: any) => s.categoria_id),
-  )
-
-  const empresasSolicitudes = await identidadesEmpresas(supabase, (solicitudes || []).map((s: any) => s.empresa_id))
+  const abiertas = solicitudes.filter((s: any) => s.estado === "abierta").map((s: any) => s.id)
+  const [mapaCategorias, empresasSolicitudes, estados] = await Promise.all([
+    obtenerMapaCategorias(supabase, solicitudes.map((s: any) => s.categoria_id)),
+    identidadesEmpresas(supabase, solicitudes.map((s: any) => s.empresa_id)),
+    abiertas.length ? supabase.rpc("estado_matching_mis_solicitudes", { p_solicitudes: abiertas }) : { data: [], error: null },
+  ])
+  const matchingPorId = new Map<string, EstadoMatchingCliente>()
+  for (const { solicitud_id, estado, avisados } of estados.data || []) matchingPorId.set(solicitud_id, { estado, avisados })
 
   // Then get ofertas for each solicitud with professional info
   const dataWithOfertas = await Promise.all(
@@ -791,7 +794,7 @@ export async function obtenerSolicitudesPorUsuario() {
         .eq("solicitud_id", solicitud.id)
 
       if (ofertasError) {
-        return { ...solicitud, ofertas: [] }
+        return { ...solicitud, matching: matchingPorId.get(solicitud.id), ofertas: [] }
       }
 
       const empresasOfertas = await identidadesEmpresas(supabase, (ofertas || []).map((o: any) => o.empresa_id))
@@ -901,6 +904,7 @@ export async function obtenerSolicitudesPorUsuario() {
 
       return {
         ...solicitud,
+        matching: matchingPorId.get(solicitud.id),
         empresa: empresasSolicitudes[solicitud.empresa_id] || null,
         categoria: solicitud.categoria_id ? mapaCategorias[solicitud.categoria_id] || null : null,
         ofertas: ofertasWithProfesional,

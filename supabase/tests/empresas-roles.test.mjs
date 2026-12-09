@@ -284,14 +284,15 @@ const antesPausa = await one(`select
   (select count(*) from public.empresa_miembros) miembros,
   (select count(*) from public.trabajos) trabajos`)
 await db.exec(await read('../migrations/20261115155424_aparcar_altas_empresa_especializada.sql'))
-for (const funcion of [
+const funcionesDeAlta = [
   'public.vincular_mi_empresa(text,text,text,text,text,text,text)',
   'diime_private.vincular_empresa(text,text,text,text,text,text,text)',
   'public.empresa_crear_invitacion(text,text,text,jsonb,boolean)',
   'diime_private.empresa_crear_invitacion(text,text,text,jsonb,boolean)',
   'public.empresa_aceptar_invitacion(text)',
   'diime_private.empresa_aceptar_invitacion(text)',
-]) {
+]
+for (const funcion of funcionesDeAlta) {
   for (const rol of ['anon','authenticated']) check(!(await one('select has_function_privilege($1,$2,\'EXECUTE\') permitida',[rol,funcion])).permitida, `${rol} no puede reabrir altas por ${funcion}`)
 }
 await asRole('authenticated',ids.owner)
@@ -304,5 +305,37 @@ check(JSON.stringify(await one(`select
   (select count(*) from public.empresas) empresas,
   (select count(*) from public.empresa_miembros) miembros,
   (select count(*) from public.trabajos) trabajos`)) === JSON.stringify(antesPausa), 'La pausa no borra ni transforma entidades, miembros o contratos')
+await db.exec(await read('../migrations/044_portfolio_publico.sql'))
+await db.exec(await read('../migrations/20261115155239_portfolio_perfil_acreditado.sql'))
+const { actors } = legacyPortfolio
+const historical = (await one(`insert into public.portfolio(profesional_id,titulo,descripcion,evidencia_acreditacion)
+  values($1,'Proyecto ya acreditado','Proyecto anterior','Prueba histórica del proyecto antes de integrar Mi empresa') returning id`, [actors.owner])).id
+await asRole('authenticated', ids.platformAdmin)
+const previous = (await rpc('portfolio_acreditaciones_listar')).find(item => item.item_id === historical)
+await rpc('portfolio_acreditacion_revisar', [historical,previous.revision_id,'acreditado','Pruebas contrastadas antes de la actualización'])
+await asRole()
+await db.exec(await read('../migrations/20261209105658_empresa_identidad_editable_domicilio_comprobado.sql'))
+await db.exec(await read('../migrations/20261209105659_empresa_portfolio_acreditado.sql'))
+if (process.env.EMPRESAS_FULL_INTEGRATION !== '0') {
+  await db.exec(await read('../migrations/20261209105701_empresa_cif_conciliacion_cobros.sql'))
+}
+await db.exec(await read('../migrations/20261209105702_reabrir_altas_empresa_especializada.sql'))
+for (const funcion of funcionesDeAlta) {
+  check((await one("select has_function_privilege('authenticated',$1,'EXECUTE') permitida", [funcion])).permitida, `Alta autenticada restablecida en ${funcion}`)
+  check(!(await one("select has_function_privilege('anon',$1,'EXECUTE') permitida",[funcion])).permitida, `Alta anónima sigue cerrada en ${funcion}`)
+}
+await asRole('authenticated', ids.platformAdmin)
+const restored = (await rpc('portfolio_acreditaciones_listar')).find(item => item.item_id === historical)
+check(restored.estado === 'acreditado' && restored.revision_id === previous.revision_id, 'Se conserva la acreditación personal anterior')
+await asRole()
+check((await one('select count(*)::int n from diime_private.portfolio_acreditaciones_historial where revision_id=$1', [previous.revision_id])).n === 1, 'Se conserva el historial de la revisión personal anterior')
+const { testIdentidadEditableEmpresa } = await import('./empresa-identidad-editable-scenarios.mjs')
+await testIdentidadEditableEmpresa({ db, asRole, one, rpc, check, expectError })
+const { testAcreditacionPortfolio } = await import('./portfolio-acreditacion-scenarios.mjs')
+await testAcreditacionPortfolio({ db, asRole, rpc, one, check, expectError, ids, legacyPortfolio })
+if (process.env.EMPRESAS_FULL_INTEGRATION !== '0') {
+  const { testCifCobrosEmpresa } = await import('./empresa-cif-cobros-scenarios.mjs')
+  await testCifCobrosEmpresa({ db, asRole, one, rpc, check, expectError, ids })
+}
 console.log(`OK ${assertions} comprobaciones PostgreSQL: roles reales, revisión, permisos, alcance, privacidad y continuidad.`)
 await db.close()

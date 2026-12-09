@@ -65,6 +65,7 @@ export async function enviarAvisoPorEmail(params: {
   titulo: string
   mensaje?: string | null
   link?: string | null
+  idempotencyKey?: string
 }) {
   try {
     const config = AVISOS_POR_EMAIL[params.tipo]
@@ -75,6 +76,7 @@ export async function enviarAvisoPorEmail(params: {
     // avisar de una demanda nueva a los profesionales de esa categoría), así
     // que este dato se lee con la service role key, en el servidor.
     const admin = createAdminClient()
+    if (!admin && params.idempotencyKey) throw new Error("Falta la conexión para enviar el aviso.")
     if (!admin) return
 
     const [perfilResultado, preferenciasResultado] = await Promise.all([
@@ -102,6 +104,7 @@ export async function enviarAvisoPorEmail(params: {
         mensaje: "No se pudo consultar el destinatario de un aviso por email.",
         contexto: { tipo: params.tipo, codigo: perfilError.code || "unknown" },
       })
+      if (params.idempotencyKey) throw new Error("No se pudo consultar el perfil del destinatario")
       return
     }
     if (preferenciasResultado.error) {
@@ -113,6 +116,7 @@ export async function enviarAvisoPorEmail(params: {
         mensaje: "No se pudieron consultar las preferencias de un aviso por email.",
         contexto: { tipo: params.tipo, codigo: preferenciasResultado.error.code || "unknown" },
       })
+      if (params.idempotencyKey) throw new Error("No se pudieron consultar las preferencias de correo")
       return
     }
     if (!perfil?.email || perfil.cuenta_eliminada) return
@@ -132,6 +136,7 @@ export async function enviarAvisoPorEmail(params: {
         codigo: "resend_no_configurado",
         mensaje: "Los avisos por email están desactivados porque falta RESEND_API_KEY.",
       })
+      if (params.idempotencyKey) throw new Error("Falta configurar Resend.")
       return
     }
 
@@ -156,7 +161,7 @@ export async function enviarAvisoPorEmail(params: {
       headers: {
         "List-Unsubscribe": `<${BASE_URL}/mi-cuenta#avisos-email>`,
       },
-    })
+    }, params.idempotencyKey ? { idempotencyKey: params.idempotencyKey } : undefined)
 
     if (error) {
       console.error("[emails] Resend rechazó el envío:", error)
@@ -168,8 +173,10 @@ export async function enviarAvisoPorEmail(params: {
         mensaje: "Resend rechazó un aviso transaccional.",
         contexto: { tipo: params.tipo, motivo: error.name || "resend_error" },
       })
+      if (params.idempotencyKey) throw new Error("Resend no confirmó el aviso.")
     }
   } catch (e) {
+    if (params.idempotencyKey) throw e
     console.error("[emails] No se pudo enviar el aviso:", e)
     await registrarEventoOperativo({
       area: "email",

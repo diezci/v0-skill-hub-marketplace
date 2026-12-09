@@ -69,31 +69,32 @@ for (const [actor, destino, configurado, esperado] of [[null, "otro", true, fals
   assert.equal(sesion.llamadas.some(([op]) => op === "insert"), false)
 }
 
-// La invitación de demanda nunca permite notificar por una demanda ajena.
-for (const [propietario, estado, permitido] of [["otro", "abierta", false], ["yo", "cancelada", false], ["yo", "abierta", true]]) {
-  const sesion = cliente({ tablas: {
-    solicitudes: { id: "s1", cliente_id: propietario, estado, categorias: { nombre: "Limpieza" }, titulo: "Prueba", ubicacion: "Madrid" },
-    profesionales: [{ id: "proveedor", provincias_cobertura: ["Madrid"] }],
-  } })
-  const admin = cliente()
+// Sólo el cliente autenticado puede programar el matching de su demanda abierta.
+const clienteDePrueba = { id: "yo" }
+const demandaAbierta = { id: "s1", cliente_id: "yo", estado: "abierta" }
+for (const [actor, solicitud, permitido] of [
+  [null, demandaAbierta, false],
+  [{ ...clienteDePrueba, is_anonymous: true }, demandaAbierta, false],
+  [clienteDePrueba, null, false],
+  [clienteDePrueba, { ...demandaAbierta, cliente_id: "otro" }, false],
+  [clienteDePrueba, { ...demandaAbierta, estado: "cancelada" }, false],
+  [clienteDePrueba, demandaAbierta, true],
+]) {
+  const sesion = cliente({ user: actor, tablas: { solicitudes: solicitud } })
+  const procesadas = []
   const acciones = cargar("app/actions/invitaciones.ts", {
     "@/lib/supabase/server": { createClient: async () => sesion },
-    "@/lib/supabase/admin": { createAdminClient: () => admin },
-    "@/lib/filtros-notificaciones": { encajaEnPresupuestoDeAvisos: () => true, cubreZonaDeAvisos: () => true },
-    "@/lib/utils": { formatearRangoPresupuesto: () => "100 €" },
-    "@/lib/emails/enviar": { enviarAvisoPorEmail: async () => {} },
+    "@/lib/matching/procesar": {
+      procesarMatching: async (solicitudId) => {
+        procesadas.push(solicitudId)
+        return { success: true, count: 1 }
+      },
+    },
   })
   const resultado = await acciones.buscarYEnviarInvitaciones("s1")
-  assert.equal(Boolean(resultado.success), permitido)
-  assert.equal(admin.llamadas.some(([op]) => op === "insert"), permitido)
+  assert.equal(Boolean(resultado.error), !permitido)
+  assert.deepEqual(procesadas, permitido ? ["s1"] : [])
   assert.equal(sesion.llamadas.some(([op]) => op === "insert"), false)
-  if (permitido) {
-    const aviso = admin.llamadas.find(([op]) => op === "insert")[2][0]
-    const destino = new URL(aviso.link, "https://www.diime.es")
-    assert.equal(destino.pathname, "/demandas")
-    assert.equal(destino.searchParams.get("solicitud"), "s1")
-    assert.equal(aviso.metadata.titulo_trabajo, "Prueba")
-  }
 }
 
 // Registro de empresa: el actor siempre es la sesión; no se acepta un ID de
@@ -241,4 +242,4 @@ for (const bloqueada of [true, false]) {
   assert.equal(sesion.llamadas.filter(([op]) => op === "rpc").length, 1)
   assert.equal(sesion.llamadas.some(([op]) => ["insert", "update", "from"].includes(op)), false)
 }
-console.log("Permisos workflow: 22 escenarios de autorización, cobros particular/empresa y alta pendiente verificados.")
+console.log("Permisos workflow: autorización, cobros particular/empresa y alta pendiente verificados.")

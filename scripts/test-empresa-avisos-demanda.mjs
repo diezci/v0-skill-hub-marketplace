@@ -1,102 +1,72 @@
 import assert from 'node:assert/strict'
-import fs from 'node:fs'
-import ts from 'typescript'
-import { test } from 'node:test'
+import { after, afterEach, before, beforeEach, test } from 'node:test'
+import { prepararMatching, ids } from '../supabase/tests/fixtures/matching-candidatos.mjs'
 
-function harness(options = {}) {
-  const calls = [], inserted = [], emails = []
-  const request = { id: 'request', cliente_id: 'client', empresa_id: null, estado: 'abierta', titulo: 'Proyecto local', ubicacion: 'Madrid', presupuesto_min: 1000, presupuesto_max: 2000, categorias: { nombre: 'Fontanería' }, ...options.request }
-  const companies = options.companies ?? [{ id: 'company', propietario_id: 'owner', estado_verificacion: 'verificada', servicios: ['Fontanería'], provincias: ['Madrid'], presupuesto_min_interes: 500, presupuesto_max_interes: 5000 }]
-  const members = options.members ?? [
-    { usuario_id: 'owner', empresa_id: 'company', estado: 'activo', permisos: { presupuestos: true } },
-    { usuario_id: 'both', empresa_id: 'company', estado: 'activo', permisos: { presupuestos: true } },
-    { usuario_id: 'reader', empresa_id: 'company', estado: 'activo', permisos: { presupuestos: false } },
-    { usuario_id: 'revoked', empresa_id: 'company', estado: 'revocado', permisos: { presupuestos: true } },
-    { usuario_id: 'deleted', empresa_id: 'company', estado: 'activo', permisos: { presupuestos: true } },
-  ]
-  const rows = {
-    solicitudes: [request], empresas: companies, empresa_miembros: members,
-    profesionales: options.professionals ?? [{ id: 'both', categorias_interes: ['Fontanería'], disponible: true, provincias_cobertura: ['Madrid'], presupuesto_min_interes: null, presupuesto_max_interes: null }],
-    profiles: options.profiles ?? ['owner','both','reader','revoked','client'].map(id => ({ id, cuenta_eliminada: null })),
-  }
-  function query(table, admin = false) {
-    calls.push([admin ? 'admin' : 'user', table])
-    let result = rows[table] || []
-    const q = {
-      select() { return q },
-      eq(key, value) { result = result.filter(row => row[key] === value); return q },
-      is(key, value) { result = result.filter(row => row[key] === value); return q },
-      in(key, values) { result = result.filter(row => values.includes(row[key])); return q },
-      contains(key, values) { result = result.filter(row => values.every(value => row[key]?.includes(value))); return q },
-      maybeSingle: async () => ({ data: result[0] || null, error: null }),
-      insert: async (values) => { inserted.push(...values); return { error: null } },
-      then(resolve, reject) { return Promise.resolve({ data: options.errorTable === table ? null : result, error: options.errorTable === table ? { message: 'private failure' } : null }).then(resolve, reject) },
-    }
-    return q
-  }
-  const client = { auth: { getUser: async () => ({ data: { user: options.noUser ? null : { id: options.userId || 'client' } } }) }, from: name => query(name) }
-  const admin = { from: name => query(name, true) }
-  const mocks = {
-    'server-only': {}, '@/lib/supabase/server': { createClient: async () => client }, '@/lib/supabase/admin': { createAdminClient: () => admin },
-    '@/lib/i18n-servidor': { textoServidor: async s => s },
-    '@/lib/utils': { formatearRangoPresupuesto: () => '1.000–2.000 €' },
-    '@/lib/emails/enviar': { enviarAvisoPorEmail: async email => { emails.push(email) } },
-  }
-  const files = { '@/lib/empresas/avisos-demanda': 'lib/empresas/avisos-demanda.ts', '@/lib/filtros-notificaciones': 'lib/filtros-notificaciones.ts', '@/lib/notificaciones-contexto': 'lib/notificaciones-contexto.ts' }
-  const cache = {}
-  function load(file) {
-    if (cache[file]) return cache[file]
-    const module = { exports: {} }
-    const code = ts.transpileModule(fs.readFileSync(file, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText
-    new Function('require', 'module', 'exports', code)(name => { if (name in mocks) return mocks[name]; if (name in files) return load(files[name]); throw Error(`Unexpected import ${name}`) }, module, module.exports)
-    return cache[file] = module.exports
-  }
-  const api = load('app/actions/invitaciones.ts')
-  return { run: () => api.buscarYEnviarInvitaciones('request'), inserted, emails, calls }
+let fixture
+before(async () => { fixture = await prepararMatching() })
+beforeEach(async () => {
+  await fixture.db.exec('begin')
+  await fixture.altaEmpresa()
+})
+afterEach(async () => { await fixture.db.exec('rollback') })
+after(async () => { await fixture.db.close() })
+
+const titular = [{ usuario_id: ids.titular, empresa_id: ids.empresa }]
+const miembro = [{ usuario_id: ids.miembro, empresa_id: ids.empresa }]
+test('la empresa verificada recibe un único representante aunque existan dos operadores sin perfil profesional', async () => {
+  assert.deepEqual(await fixture.candidatos(), titular)
+})
+
+test('el titular elegible por ambas identidades aparece una sola vez, como empresa', async () => {
+  await fixture.altaProfesional(ids.titular)
+  assert.deepEqual(await fixture.candidatos(), titular)
+})
+
+test('permite presupuesto a convenir con un mínimo de interés en la empresa', async () => {
+  await fixture.db.exec('update solicitudes set presupuesto_min = null, presupuesto_max = null; update empresas set presupuesto_min_interes = 50000, presupuesto_max_interes = null')
+  assert.deepEqual(await fixture.candidatos(), titular)
+})
+
+for (const [motivo, cambio, args = []] of [
+  ['categoría distinta', "update empresas set servicios = array['Pintura y decoración']"],
+  ['provincia distinta', "update empresas set provincias = array['Bizkaia']"],
+  ['importe inferior al mínimo', 'update empresas set presupuesto_min_interes = 2500'],
+  ['importe superior al máximo', 'update empresas set presupuesto_max_interes = 900'],
+  ['verificación pendiente', "update empresas set estado_verificacion = 'borrador'"],
+  ['empresa no disponible', 'update empresas set disponible = false'],
+  ['titular eliminado', 'update profiles set cuenta_eliminada = now() where id = $1', [ids.titular]],
+  ['titular suspendido', 'insert into cuenta_restricciones values ($1, true)', [ids.titular]],
+  ['empresa contratante', 'update solicitudes set empresa_id = $1', [ids.empresa]],
+  ['cliente miembro activo', "insert into empresa_miembros values ($1, $2, 'miembro', 'activo', '{}')", [ids.empresa, ids.cliente]],
+  ['autor miembro activo', "insert into empresa_miembros values ($1, $2, 'miembro', 'activo', '{}')", [ids.empresa, ids.actor]],
+  ['oferta previa de la empresa', "insert into ofertas(solicitud_id, profesional_id, empresa_id, precio, tiempo_estimado, descripcion) values ($1, $2, $3, 1000, 1, 'Oferta previa')", [ids.solicitud, ids.miembro, ids.empresa]],
+]) {
+  test('excluye empresas por ' + motivo, async () => {
+    await fixture.db.query(cambio, args)
+    assert.deepEqual(await fixture.candidatos(), [])
+  })
 }
 
-test('company-only owner receives eligible demand; person/company match sends one notice and email', async () => {
-  const h = harness(); const result = await h.run()
-  assert.equal(result.success, true); assert.equal(result.count, 2)
-  assert.deepEqual(h.inserted.map(row => row.usuario_id).sort(), ['both', 'owner'])
-  assert.deepEqual(h.emails.map(row => row.usuarioId).sort(), ['both', 'owner'])
-  assert.ok(h.inserted.every(row => row.tipo === 'demanda_nueva' && row.link.includes('solicitud=request')))
+test('al faltar permiso del titular se elige un único operador autorizado y activo', async () => {
+  await fixture.db.query("update empresa_miembros set permisos = '{}' where usuario_id = $1", [ids.titular])
+  assert.deepEqual(await fixture.candidatos(), miembro)
+  await fixture.db.query("update empresa_miembros set estado = 'revocado' where usuario_id = $1", [ids.miembro])
+  assert.deepEqual(await fixture.candidatos(), [])
 })
 
-test('company category, province, budget and verification criteria are enforced', async () => {
-  const company = { id: 'company', propietario_id: 'owner', estado_verificacion: 'verificada', servicios: ['Fontanería'], provincias: ['Madrid'], presupuesto_min_interes: 500, presupuesto_max_interes: 5000 }
-  for (const change of [{ servicios: ['Pintura y decoración'] }, { provincias: ['Bizkaia'] }, { presupuesto_min_interes: 2500 }, { presupuesto_max_interes: 900 }, { estado_verificacion: 'borrador' }]) {
-    const h = harness({ professionals: [], companies: [{ ...company, ...change }] }); await h.run(); assert.equal(h.inserted.length, 0)
-  }
-  const open = harness({ professionals: [], request: { presupuesto_min: null, presupuesto_max: null }, companies: [{ ...company, presupuesto_min_interes: 50000, presupuesto_max_interes: null }] })
-  assert.equal((await open.run()).count, 2, 'A convenir remains eligible like personal profiles')
+test('una cuenta eliminada, suspendida o sin permiso nunca representa a la empresa', async () => {
+  await fixture.db.query("update empresa_miembros set permisos = '{}' where usuario_id = $1", [ids.titular])
+  await fixture.db.query("update profiles set cuenta_eliminada = now() where id = $1", [ids.miembro])
+  assert.deepEqual(await fixture.candidatos(), [])
+  await fixture.db.query('update profiles set cuenta_eliminada = null where id = $1', [ids.miembro])
+  await fixture.db.query('insert into cuenta_restricciones values ($1, true)', [ids.miembro])
+  assert.deepEqual(await fixture.candidatos(), [])
+  await fixture.db.exec("update cuenta_restricciones set suspendida = false; update empresa_miembros set permisos = '{}' ")
+  assert.deepEqual(await fixture.candidatos(), [])
 })
 
-test('no personal profile is needed for authorized company operators', async () => {
-  const h = harness({ professionals: [] }); assert.equal((await h.run()).count, 2)
-})
-
-test('deleted owner closes company notifications, while revoked/deleted/readonly members are never sent alerts', async () => {
-  const h = harness({ professionals: [], profiles: [{ id: 'both', cuenta_eliminada: null }] })
-  await h.run(); assert.equal(h.inserted.length, 0)
-  const revoked = harness({ professionals: [], members: [{ usuario_id: 'owner', empresa_id: 'company', estado: 'revocado', permisos: { presupuestos: true } }] })
-  await revoked.run(); assert.equal(revoked.inserted.length, 0)
-})
-
-test('a company does not receive its own demands or those personally published by an active member', async () => {
-  for (const own of [harness({ request: { empresa_id: 'company' } }), harness({ professionals: [], members: [{ usuario_id: 'client', empresa_id: 'company', estado: 'activo', permisos: { presupuestos: false } }, { usuario_id: 'owner', empresa_id: 'company', estado: 'activo', permisos: { presupuestos: true } }] })]) {
-    await own.run(); assert.equal(own.inserted.length, 0)
-  }
-})
-
-test('unauthenticated, foreign author and closed demand never consult private preferences or send', async () => {
-  for (const options of [{ noUser: true }, { userId: 'stranger' }, { request: { estado: 'cerrada' } }]) {
-    const h = harness(options); assert.ok((await h.run()).error); assert.equal(h.inserted.length, 0); assert.ok(!h.calls.some(c => c[0] === 'admin'))
-  }
-})
-
-test('a company preference or permission lookup failure fails closed without partial notifications', async () => {
-  for (const errorTable of ['empresas', 'empresa_miembros', 'profiles']) {
-    const h = harness({ errorTable }); const result = await h.run(); assert.ok(result.error); assert.doesNotMatch(result.error, /private/); assert.equal(h.inserted.length, 0); assert.equal(h.emails.length, 0)
-  }
+test('un profesional del equipo que contrata tampoco recibe la demanda a título personal', async () => {
+  await fixture.altaProfesional(ids.miembro)
+  await fixture.db.query('update solicitudes set empresa_id = $1', [ids.empresa])
+  assert.deepEqual(await fixture.candidatos(), [])
 })
