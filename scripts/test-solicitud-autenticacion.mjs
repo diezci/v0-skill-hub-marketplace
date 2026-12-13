@@ -5,7 +5,7 @@ import { isDeepStrictEqual } from "node:util"
 import ts from "typescript"
 import * as jsx from "react/jsx-runtime"
 import * as z from "zod"
-import { AuthRetryableFetchError, isAuthRetryableFetchError } from "@supabase/supabase-js"
+import { AuthRetryableFetchError, AuthSessionMissingError, isAuthRetryableFetchError, isAuthSessionMissingError } from "@supabase/supabase-js"
 
 const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8")
 function load(path, dependencies) {
@@ -26,6 +26,72 @@ const walk = (node) => Array.isArray(node) ? node.flatMap(walk)
 const user = { id: "synthetic-registered", is_anonymous: false }
 const hitosBorrador = load("lib/hitos-borrador-ui.ts", { zod: z })
 const drafts = load("lib/borrador-solicitud.ts", { zod: z, "@/lib/precios": { PRECIO_MAX: 100000 }, "@/lib/hitos-borrador-ui": hitosBorrador })
+
+function requestsNotices(query = "", refresh = () => {}) {
+  return load("components/avisos-mis-solicitudes.tsx", {
+    "react/jsx-runtime": jsx, "next/link": { default: "Link" },
+    "next/navigation": { useSearchParams: () => new URLSearchParams(query), useRouter: () => ({ refresh }) },
+    "lucide-react": { LockKeyhole: "Lock", FilePlus2: "File" },
+    "@/components/idioma-provider": { useT: () => (key) => key },
+    "@/components/ui/button": { Button: "Button" },
+    "@/components/ui/card": { Card: "Card", CardContent: "CardContent" },
+  })
+}
+
+async function requestsPage(result) {
+  const { default: Page } = load("app/mis-solicitudes/page.tsx", {
+    "react/jsx-runtime": jsx,
+    "@supabase/supabase-js": { isAuthSessionMissingError },
+    "@/lib/i18n-servidor": { getT: async () => ({ t: (key) => key }) },
+    "@/lib/supabase/server": { createClient: async () => result === null ? null : {
+      auth: { getUser: async () => { if (result instanceof Error) throw result; return result } },
+    } },
+    "@/components/avisos-mis-solicitudes": { InicioMisSolicitudes: "Start", ErrorCargaSolicitudes: "Failure" },
+    "@/components/mis-solicitudes": { default: "Requests" },
+  })
+  const panels = walk(await Page()).filter(({ type }) => ["Start", "Requests", "Failure"].includes(type))
+  assert.equal(panels.length, 1)
+  return panels[0]
+}
+
+test("My requests prompts visitors and anonymous sessions to sign in, preserving the destination", async () => {
+  for (const result of [
+    { data: { user: null }, error: new AuthSessionMissingError() },
+    { data: { user: null }, error: null },
+    { data: { user: { ...user, is_anonymous: true } }, error: null },
+    { data: { user: null }, error: { status: 401 } },
+  ]) {
+    const panel = await requestsPage(result)
+    assert.equal(panel.type, "Start")
+    assert.equal(panel.props.sinSesion, true)
+  }
+  for (const query of ["", "trabajo=123&aspecto=progreso"]) {
+    const elements = walk(requestsNotices(query).InicioMisSolicitudes({ sinSesion: true }))
+    const links = elements.filter(el => el.type === "Link").map(el => new URL(el.props.href, "https://diime.invalid"))
+    assert.deepEqual(links.map(link => link.pathname).sort(), ["/auth/login", "/auth/registro"])
+    for (const link of links) assert.equal(link.searchParams.get("next"), query ? `/mis-solicitudes?${query}` : "/mis-solicitudes")
+  }
+})
+
+test("My requests offers retry when authentication is unavailable", async () => {
+  for (const result of [null, new Error("offline"), { data: { user: null }, error: new AuthRetryableFetchError("offline", 503) }]) {
+    assert.equal((await requestsPage(result)).type, "Failure")
+  }
+  let refreshes = 0
+  const failure = requestsNotices("", () => refreshes++).ErrorCargaSolicitudes({})
+  assert.equal(failure.props.role, "alert")
+  walk(failure).find(el => el.type === "Button").props.onClick()
+  assert.equal(refreshes, 1)
+})
+
+test("My requests loads the registered account and the empty card links directly to the form", async () => {
+  const panel = await requestsPage({ data: { user }, error: null })
+  assert.equal(panel.type, "Requests")
+  assert.equal(panel.key, user.id)
+  const elements = walk(requestsNotices().InicioMisSolicitudes({}))
+  assert.match(elements.find(el => el.type === "h2").props.children, /no tienes solicitudes/i)
+  assert.deepEqual(elements.filter(el => el.type === "Link").map(el => el.props.href), ["/#publicar-demanda"])
+})
 
 test("server excludes the questionnaire for visitors, anonymous users and invalid sessions", async () => {
   for (const result of [
