@@ -21,6 +21,7 @@ import { uploadFile } from "@/lib/upload-helpers"
 import { crearSolicitud, obtenerSolicitudEnviada } from "@/app/actions/solicitudes"
 import { useRouter } from "next/navigation"
 import { SelectCategoriaJerarquico } from "@/components/select-categoria-jerarquico"
+import { SelectorFechaSolicitud } from "@/components/selector-fecha-solicitud"
 import { RangoPrecio } from "@/components/rango-precio"
 import { PRECIO_MAX } from "@/lib/precios"
 import {
@@ -437,7 +438,7 @@ const SolicitudServicioForm = ({ embedded = false, usuarioId }: Props) => {
                       <FormItem className="pt-2">
                         <FormLabel>{t("Fecha exacta")}</FormLabel>
                         <FormControl>
-                          <Input type="date" min={fechaHoyEnEspana()} {...dateField} />
+                          <SelectorFechaSolicitud {...dateField} disabled={isSubmitting} />
                         </FormControl>
                         <FormMessage />
                       </FormItem>
