@@ -20,7 +20,7 @@ import { Textarea } from "@/components/ui/textarea"
 import { Label } from "@/components/ui/label"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { cn } from "@/lib/utils"
-import { validarPlanHitos, type HitoBorrador, type EstadoHito } from "@/lib/hitos"
+import { validarFechasHitos, validarPlanHitos, type HitoBorrador, type EstadoHito } from "@/lib/hitos"
 
 type HitoTrabajo = HitoBorrador & {
   orden: number; estado: EstadoHito; activo: boolean; bloqueado: boolean
@@ -30,7 +30,7 @@ type HitoTrabajo = HitoBorrador & {
 }
 export type PlanTrabajo = {
   trabajo_id: string; titulo: string; estado: string; rol: "cliente" | "proveedor"; modalidad_pago: "hitos" | "unico"
-  plan_version: number; precio_centimos: number; hitos: HitoTrabajo[]
+  plan_version: number; precio_centimos: number; hitos: HitoTrabajo[]; fecha_final?: string | null
   propuesta: { version: number; base_version: number; plan_hitos: HitoBorrador[]; propuesto_parte: "cliente" | "proveedor"; estado: string } | null
   cancelacion_estado?: string | null; cancelacion_parte_solicitante?: "cliente" | "proveedor" | null; cancelacion_razon?: string | null; cancelacion_revision?: string | null
   puede_gestionar_cancelacion?: boolean; puede_aceptar_cancelacion?: boolean
@@ -65,7 +65,9 @@ export function PanelHitosTrabajo({ trabajoId, vistaPrevia }: { trabajoId: strin
   useEffect(() => { void cargar().catch(() => { setError("No se pudo cargar el trabajo."); setCargando(false) }) }, [cargar])
   const moneda = (centimos: number) => new Intl.NumberFormat(idioma === "en" ? "en-IE" : "es-ES", { style: "currency", currency: "EUR" }).format(centimos / 100)
   const pendienteCambio = datos?.propuesta?.estado === "pendiente"
-  const errorPlan = datos ? validarPlanHitos(hitos, datos.precio_centimos) : null
+  const errorPlan = datos ? validarPlanHitos(hitos, datos.precio_centimos, datos.fecha_final) : null
+  const errorFechasPropuesta = pendienteCambio && datos?.propuesta
+    ? validarFechasHitos(datos.propuesta.plan_hitos, datos.fecha_final) : null
   const filas = datos?.hitos || []
   const sumas = filas.reduce((totales, hito) => {
     if (hito.estado === "completado") totales.liberado += hito.escrow?.base_liquidada_centimos ?? 0
@@ -109,9 +111,9 @@ export function PanelHitosTrabajo({ trabajoId, vistaPrevia }: { trabajoId: strin
           </EnlaceJustificante>
         )}
         {sumas.reembolsado > 0 && <p className="rounded-lg border p-3 text-sm">{t("Servicio reembolsado")}: <strong>{moneda(sumas.reembolsado)}</strong></p>}
-        {pendienteCambio && datos.propuesta && <Card className="border-amber-500/40"><CardHeader><CardTitle className="text-lg">{t("Propuesta de cambio pendiente")}</CardTitle></CardHeader><CardContent className="space-y-4"><p className="text-sm text-muted-foreground">{t(datos.propuesta.propuesto_parte === datos.rol ? "Has propuesto este cambio. La otra parte debe aceptarlo antes de aplicarlo." : "La otra parte propone reorganizar estos hitos. El plan actual se conserva hasta que lo aceptes.")}</p><ResumenPlanHitos hitos={datos.propuesta.plan_hitos} />{datos.propuesta.propuesto_parte !== datos.rol && datos.puede_editar && <div className="flex flex-wrap gap-2"><Button disabled={ocupado} onClick={() => ejecutar(() => responderPlanHitos(trabajoId, datos.propuesta!.version, true), "Nuevo plan acordado.")}>{t("Aceptar cambios")}</Button><Button variant="outline" disabled={ocupado} onClick={() => ejecutar(() => responderPlanHitos(trabajoId, datos.propuesta!.version, false), "Se conserva el plan anterior.")}>{t("Rechazar cambios")}</Button></div>}</CardContent></Card>}
+        {pendienteCambio && datos.propuesta && <Card className="border-amber-500/40"><CardHeader><CardTitle className="text-lg">{t("Propuesta de cambio pendiente")}</CardTitle></CardHeader><CardContent className="space-y-4"><p className="text-sm text-muted-foreground">{t(datos.propuesta.propuesto_parte === datos.rol ? "Has propuesto este cambio. La otra parte debe aceptarlo antes de aplicarlo." : "La otra parte propone reorganizar estos hitos. El plan actual se conserva hasta que lo aceptes.")}</p><ResumenPlanHitos hitos={datos.propuesta.plan_hitos} />{errorFechasPropuesta && <p role="alert" className="text-sm text-destructive">{t(errorFechasPropuesta)}</p>}{datos.propuesta.propuesto_parte !== datos.rol && datos.puede_editar && <div className="flex flex-wrap gap-2"><Button disabled={ocupado || !!errorFechasPropuesta} onClick={() => ejecutar(() => responderPlanHitos(trabajoId, datos.propuesta!.version, true), "Nuevo plan acordado.")}>{t("Aceptar cambios")}</Button><Button variant="outline" disabled={ocupado} onClick={() => ejecutar(() => responderPlanHitos(trabajoId, datos.propuesta!.version, false), "Se conserva el plan anterior.")}>{t("Rechazar cambios")}</Button></div>}</CardContent></Card>}
         <Card><CardHeader><div className="flex flex-wrap items-start justify-between gap-3"><div><CardTitle className="text-lg">{t("Plan acordado")}</CardTitle><p className="mt-1 text-xs text-muted-foreground">{t("Versión {numero}", { numero: datos.plan_version })} · {moneda(datos.precio_centimos)}</p></div>{datos.puede_editar && !editando && <Button variant="outline" disabled={ocupado} onClick={() => { setHitos(filas.map(hito => ({ id: hito.id, titulo: hito.titulo, descripcion: hito.descripcion, criterio_aceptacion: hito.criterio_aceptacion, fecha_limite: hito.fecha_limite, importe_centimos: hito.importe_centimos }))); setEditando(true); setError("") }}><Pencil className="mr-2 h-4 w-4" />{t("Añadir o quitar hitos")}</Button>}</div></CardHeader><CardContent className="space-y-5">
-          {editando ? <form className="space-y-4" onSubmit={event => { event.preventDefault(); if (!errorPlan) void ejecutar(() => proponerPlanHitos(trabajoId, { version: datos.plan_version, modalidad: "hitos", hitos }), "Propuesta enviada. Se aplicará cuando la otra parte la acepte.", true) }}><PlanHitosEditor value={hitos} onChange={setHitos} totalCentimos={datos.precio_centimos} bloqueados={filas.filter(hito => hito.bloqueado).map(hito => hito.id)} disabled={ocupado} error={errorPlan} /><p className="text-xs text-muted-foreground">{t("Puedes redistribuir el importe de los hitos sin pago. Los hitos con un pago asociado y el total del contrato se conservan. La otra parte debe aceptar el cambio.")}</p><div className="flex flex-wrap gap-2"><Button type="submit" disabled={ocupado || !!errorPlan}>{t("Enviar propuesta")}</Button><Button type="button" variant="outline" disabled={ocupado} onClick={() => setEditando(false)}>{t("Cancelar")}</Button></div></form> : <ol>
+          {editando ? <form className="space-y-4" onSubmit={event => { event.preventDefault(); if (!errorPlan) void ejecutar(() => proponerPlanHitos(trabajoId, { version: datos.plan_version, modalidad: "hitos", hitos }), "Propuesta enviada. Se aplicará cuando la otra parte la acepte.", true) }}><PlanHitosEditor value={hitos} onChange={setHitos} totalCentimos={datos.precio_centimos} fechaFinal={datos.fecha_final} bloqueados={filas.filter(hito => hito.bloqueado).map(hito => hito.id)} disabled={ocupado} error={errorPlan} /><p className="text-xs text-muted-foreground">{t("Puedes redistribuir el importe de los hitos sin pago. Los hitos con un pago asociado y el total del contrato se conservan. La otra parte debe aceptar el cambio.")}</p><div className="flex flex-wrap gap-2"><Button type="submit" disabled={ocupado || !!errorPlan}>{t("Enviar propuesta")}</Button><Button type="button" variant="outline" disabled={ocupado} onClick={() => setEditando(false)}>{t("Cancelar")}</Button></div></form> : <ol>
             {filas.map((hito, indice) => {
               const terminado = hito.estado === "completado"
               const revisar = hito.estado === "entregado"

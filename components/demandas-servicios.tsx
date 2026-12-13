@@ -62,6 +62,7 @@ import type { FiltrosDemandas } from "@/lib/presets-demandas"
 import { useNotificacionesSeccion } from "@/hooks/use-notificaciones-seccion"
 import { AvisosTarjeta, type AvisoTarjeta } from "@/components/avisos-tarjeta"
 import { ModalidadPagoSelector, PlanHitosEditor, nuevoHito } from "@/components/hitos/plan-hitos-editor"
+import { HitosSolicitud } from "@/components/hitos/resumen-plan-hitos"
 import { validarPlanHitos, type HitoBorrador, type ModalidadPago } from "@/lib/hitos"
 
 type ClientePublico = {
@@ -192,7 +193,8 @@ export default function DemandasServicios() {
     descripcion: "",
     materiales: "",
   })
-  const errorPlan = modalidadPago === "hitos" ? validarPlanHitos(hitos, Math.round(Number(formData.precio) * 100)) : null
+  const fechaFinal = demandaSeleccionada?.fecha_necesaria
+  const errorPlan = modalidadPago === "hitos" ? validarPlanHitos(hitos, Math.round(Number(formData.precio) * 100), fechaFinal) : null
 
   useEffect(() => {
     const autor = autorBorrador.current
@@ -762,7 +764,7 @@ export default function DemandasServicios() {
                   <AvisosTarjeta avisos={avisos} onMarcarLeidas={marcarLeidas} />
                   <div className="flex flex-col md:flex-row gap-4">
                     {/* Main Content */}
-                    <div className="flex-1 space-y-3">
+                    <div className="min-w-0 flex-1 space-y-3">
                       {/* Header */}
                       <div className="flex flex-col items-start justify-between gap-3 sm:flex-row">
                         <div className="flex-1">
@@ -786,6 +788,7 @@ export default function DemandasServicios() {
 
                       {/* Description */}
                       <p className="text-sm text-muted-foreground line-clamp-2">{demanda.descripcion}</p>
+                      <HitosSolicitud solicitud={demanda} />
                       {Array.isArray(demanda.archivos) && demanda.archivos.length > 0 && (
                         <p className="text-xs text-muted-foreground mt-1 flex items-center gap-1">
                           <Paperclip className="h-3 w-3" />
@@ -931,6 +934,7 @@ export default function DemandasServicios() {
               <h4 className="font-medium mb-2">{t("Descripción del proyecto")}</h4>
               <p className="text-muted-foreground">{demandaSeleccionada?.descripcion}</p>
             </div>
+            {demandaSeleccionada && <HitosSolicitud solicitud={demandaSeleccionada} expandido />}
 
             {/* Archivos adjuntados por el cliente al publicar la demanda */}
             {Array.isArray(demandaSeleccionada?.archivos) && demandaSeleccionada.archivos.length > 0 && (
@@ -1104,7 +1108,7 @@ export default function DemandasServicios() {
             <SelectorIdentidadEmpresa value={empresaId} onChange={setEmpresaId} disabled={isSubmitting} />
             <div className="grid grid-cols-2 gap-4">
               <div className="space-y-2">
-                <Label htmlFor="oferta-precio">{t("Precio propuesto (€)")}</Label>
+                <Label htmlFor="oferta-precio">{t(modalidadPago === "hitos" ? "Precio total propuesto (€)" : "Precio propuesto (€)")}</Label>
                 <Input
                   id="oferta-precio"
                   type="number"
@@ -1149,9 +1153,11 @@ export default function DemandasServicios() {
 
             <div className="space-y-4 rounded-xl border p-3">
               <p className="text-xs text-muted-foreground">{t("Preferencia del cliente")}: <strong>{t(demandaSeleccionada?.modalidad_pago === "hitos" ? "Por hitos" : "Pago único")}</strong></p>
+              {modalidadPago === "hitos" && demandaSeleccionada?.modalidad_pago === "hitos" && Number(demandaSeleccionada.presupuesto_max) > 0 &&
+                <p className="text-sm">{t("Máximo indicado por el cliente")} <strong>{formatearPrecio(Number(demandaSeleccionada.presupuesto_max), idioma)}</strong></p>}
               <ModalidadPagoSelector value={modalidadPago} onChange={value => { setModalidadPago(value); if (value === "hitos" && !hitos.length) setHitos([nuevoHito(), nuevoHito()]) }} disabled={isSubmitting} />
               {modalidadPago !== (demandaSeleccionada?.modalidad_pago ?? "unico") && <p className="text-xs text-amber-700 dark:text-amber-400">{t("Propones otra modalidad. El cliente deberá aceptarla expresamente.")}</p>}
-              {modalidadPago === "hitos" && <PlanHitosEditor value={hitos} onChange={setHitos} totalCentimos={Math.round(Number(formData.precio) * 100) || 0} disabled={isSubmitting} error={errorPlan} />}
+              {modalidadPago === "hitos" && <PlanHitosEditor value={hitos} onChange={setHitos} totalCentimos={Math.round(Number(formData.precio) * 100) || 0} fechaFinal={fechaFinal} disabled={isSubmitting} error={errorPlan} />}
             </div>
 
             <div className="space-y-2">

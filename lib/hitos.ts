@@ -18,6 +18,18 @@ export const MAX_COBRO_HITO_CENTIMOS = 99_999_999
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const fechaValida = (fecha: string) => /^\d{4}-\d{2}-\d{2}$/.test(fecha) && !Number.isNaN(Date.parse(`${fecha}T00:00:00Z`)) && new Date(`${fecha}T00:00:00Z`).toISOString().slice(0, 10) === fecha
 
+export function validarFechasHitos(hitos: readonly Pick<HitoBorrador, "fecha_limite">[], fechaFinal?: string | null): string | null {
+  let anterior = ""
+  for (const { fecha_limite: fecha } of hitos) {
+    if (!fecha) continue
+    if (!fechaValida(fecha)) return "Indica una fecha válida para cada hito."
+    if (fechaFinal && fecha > fechaFinal) return "La fecha de un hito no puede superar la fecha final del trabajo."
+    if (fecha < anterior) return "Las fechas de los hitos deben seguir el orden de las fases."
+    anterior = fecha
+  }
+  return null
+}
+
 export function validarHitosSugeridos(valor: unknown): string | null {
   if (!Array.isArray(valor) || valor.length > MAX_HITOS) return `Puedes proponer hasta ${MAX_HITOS} hitos.`
   const ids = new Set<string>()
@@ -32,18 +44,47 @@ export function validarHitosSugeridos(valor: unknown): string | null {
   return null
 }
 
-export function validarPlanHitos(valor: unknown, totalCentimos: number): string | null {
+function validarRepartoHitos(hitos: HitoBorrador[], totalCentimos: number, errorSuma: string): string | null {
+  if (hitos.length < 2) return "Añade al menos dos hitos o elige pago único."
+  if (hitos.some(h => h.importe_centimos < MIN_HITO_CENTIMOS)) return "Cada hito debe tener un importe mínimo de 0,50 €."
+  const repartido = hitos.reduce((suma, h) => suma + h.importe_centimos, 0)
+  return repartido === totalCentimos ? null : errorSuma
+}
+
+function presupuestoDemandaValido(total: number) {
+  return Number.isSafeInteger(total) && total >= 2 * MIN_HITO_CENTIMOS && total <= 10_000_000
+}
+
+export function presupuestoHitosEnCentimos(texto: string) {
+  if (!/^\d+(?:[.,]\d{0,2})?$/.test(texto.trim())) return 0
+  const centimos = Math.round(Number(texto.trim().replace(",", ".")) * 100)
+  return presupuestoDemandaValido(centimos) ? centimos : 0
+}
+
+/** En una demanda se reparte el presupuesto completo. Las fechas y criterios pueden acordarse después. */
+export function validarPresupuestoHitos(valor: unknown, totalCentimos: number, fechaFinal?: string | null): string | null {
+  if (!presupuestoDemandaValido(totalCentimos)) {
+    return "Indica un presupuesto máximo total entre 1 € y 100.000 €, con un máximo de dos decimales."
+  }
   const error = validarHitosSugeridos(valor)
   if (error) return error
   const hitos = valor as HitoBorrador[]
-  if (hitos.length < 2) return "Añade al menos dos hitos o elige pago único."
+  return validarFechasHitos(hitos, fechaFinal) || validarRepartoHitos(hitos, totalCentimos, "La suma de los hitos debe coincidir con el presupuesto máximo total.")
+}
+
+export function validarPlanHitos(valor: unknown, totalCentimos: number, fechaFinal?: string | null): string | null {
+  const error = validarHitosSugeridos(valor)
+  if (error) return error
+  const hitos = valor as HitoBorrador[]
+  const errorFechas = validarFechasHitos(hitos, fechaFinal)
+  if (errorFechas) return errorFechas
   if (!Number.isSafeInteger(totalCentimos) || totalCentimos <= 0 || totalCentimos > 999999999) return "El total del presupuesto no es válido."
+  const errorReparto = validarRepartoHitos(hitos, totalCentimos, "La suma de los hitos debe coincidir con el precio acordado.")
+  if (errorReparto) return errorReparto
   for (const h of hitos) {
-    if (h.importe_centimos < MIN_HITO_CENTIMOS) return "Cada hito debe tener un importe mínimo de 0,50 €."
     if (!h.criterio_aceptacion.trim()) return "Indica qué debe entregarse para aprobar cada hito."
     if (!fechaValida(h.fecha_limite)) return "Indica la fecha prevista de cada hito."
   }
-  if (hitos.reduce((sum, h) => sum + h.importe_centimos, 0) !== totalCentimos) return "La suma de los hitos debe coincidir con el precio acordado."
   // Same current client tariff snapshotted by iniciar_contrato_hitos in SQL.
   // The database also checks the actual remaining fee allocation on amendments.
   const comisionCliente = Math.max(Math.round(totalCentimos / 10), 200)

@@ -8,6 +8,7 @@ function fixture({user={id:'owner'},owner='owner',state='abierta',readError=null
  const calls={order:[],notices:[],emails:[],deletes:0,revalidations:[]}
  const supabase={auth:{getUser:async()=>({data:{user}})},from(table){let remove=false;const q={select(){return q},eq(){return q},in(){return q},delete(){remove=true;return q},maybeSingle:async()=>({data:{cliente_id:owner,estado:state,titulo:'Petición sintética'},error:null}),then(resolve,reject){let result;if(table==='trabajos'){result={data:historical,error:null}}else if(table==='ofertas'){calls.order.push('recipients');result={data:[{profesional_id:'provider-a'},{profesional_id:'provider-a'},{profesional_id:'provider-b'}],error:readError}}else{assert.equal(table,'solicitudes');assert.ok(remove);calls.order.push('delete');calls.deletes++;result={data:race&&calls.deletes>1?[]:deleted,error:deleteError}}return Promise.resolve(result).then(resolve,reject)}};return q}}
  const dependencies={
+  'node:util':{},'@/lib/hitos':{},
   '@/lib/notificaciones-contexto':{construirLinkNotificacion:()=>'/mis-ofertas?solicitud=request'},
   '@/lib/i18n-servidor':{textoServidor:async text=>text},
   '@/lib/supabase/admin': { createAdminClient: () => ({ from(table) {

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
+import { readFile } from 'node:fs/promises'
 import { db, ids } from './fixtures/hitos-db.mjs'
 let checks = 0
 const one = async (q, args=[]) => (await db.query(q,args)).rows[0]
@@ -10,11 +11,38 @@ const error = async(fn,pattern,message) => {await assert.rejects(fn,pattern,mess
 const stage = (title, cents) => ({id:randomUUID(),titulo:title,descripcion:'',criterio_aceptacion:'Entregable revisado',fecha_limite:'2027-03-20',importe_centimos:cents})
 await role('authenticated',ids.client)
 const request=(await one("insert into public.solicitudes(cliente_id,titulo,descripcion,ubicacion,modalidad_pago,hitos_sugeridos) values($1,'Trabajo por hitos','Servicio largo','Madrid','hitos',$2) returning id",[ids.client,JSON.stringify([{...stage('Fase sugerida',0),fecha_limite:'',criterio_aceptacion:''}])])).id
+await role('postgres')
+await db.exec(await readFile(new URL('../migrations/20261120215845_presupuesto_total_demanda_hitos.sql', import.meta.url), 'utf8'))
+await role('authenticated',ids.client)
+const historica = await one("update public.solicitudes set titulo='Trabajo histórico', presupuesto_max=presupuesto_max, hitos_sugeridos=hitos_sugeridos where id=$1 returning presupuesto_max,hitos_sugeridos",[request])
+check(historica.presupuesto_max === null && historica.hitos_sugeridos.length === 1, 'A legacy request can be edited without rewriting its budget')
+const publicar = (maximo, hitos, limite = null) => one("insert into public.solicitudes(cliente_id,titulo,descripcion,ubicacion,modalidad_pago,presupuesto_max,hitos_sugeridos,fecha_necesaria) values($1,'Reparto','Servicio largo','Madrid','hitos',$2,$3,$4) returning id", [ids.client,maximo,JSON.stringify(hitos),limite])
+const propuestos = [stage('Preparación',150),stage('Entrega',200)].map(h => ({...h,fecha_limite:'',criterio_aceptacion:''}))
+const limite = '2027-03-20'
+const adelantar = (id, fecha) => db.query('update public.solicitudes set fecha_necesaria=$2 where id=$1',[id,fecha])
+const tarde = plan => plan.map((h, i) => i === plan.length-1 ? {...h, fecha_limite:'2027-03-21'} : h)
+await error(() => publicar(3.50, tarde(propuestos), limite), /fecha final/, 'Cannot publish a milestone later than the work deadline')
+await error(() => publicar(3.50, [{...propuestos[0], fecha_limite:limite},{...stage('Pendiente',100),fecha_limite:''},{...propuestos[1], importe_centimos:100, fecha_limite:'2027-03-19'}]), /orden/, 'A missing optional date cannot hide out-of-order dates')
+const conPlazo = await publicar(3.50, [{...propuestos[0],fecha_limite:limite},propuestos[1]], limite)
+await error(() => adelantar(conPlazo.id,'2027-03-19'), /fecha final/, 'Changing just the deadline checks existing requested stages')
+await adelantar(request, limite)
+for (const maximo of [null, 0.99, 100000.01]) await error(() => publicar(maximo, propuestos), /presupuesto máximo total/, 'A milestone request needs an explicit budget within the published range')
+await error(() => publicar(3.50, [stage('Preparación',350)]), /dos hitos/, 'Single stage requires the single-payment option')
+await error(() => publicar(3.50, [stage('Preparación',49),stage('Entrega',301)]), /mínimo de 0,50/, 'Every stage must receive its minimum amount')
+for (const maximo of [3.49, 3.51]) await error(() => publicar(maximo, propuestos), /suma/, 'Every last cent must be allocated')
+const repartida = await publicar(3.50, propuestos)
+await error(() => db.query('update public.solicitudes set presupuesto_max=4 where id=$1',[repartida.id]), /suma/, 'Changing the budget alone cannot leave an unbalanced request')
+await error(() => db.query('update public.solicitudes set hitos_sugeridos=$1 where id=$2',[JSON.stringify([{...propuestos[0],importe_centimos:200},propuestos[1]]),repartida.id]), /suma/, 'Changing the plan alone cannot leave an unbalanced request')
+const revisada = await one('update public.solicitudes set presupuesto_max=4, hitos_sugeridos=$1 where id=$2 returning presupuesto_max, hitos_sugeridos',[JSON.stringify([{...propuestos[0],importe_centimos:200},propuestos[1]]),repartida.id])
+check(Number(revisada.presupuesto_max) === 4 && revisada.hitos_sugeridos[0].importe_centimos === 200, 'Budget and phases can be changed atomically')
 await error(()=>db.query("update public.solicitudes set hitos_sugeridos=$1 where id=$2",[JSON.stringify([stage('X',1),{...stage('Y',1),id:'invalid'}]),request]),/Identificador/,'Invalid draft IDs rejected')
 await role('authenticated',ids.owner)
 let plan=[stage('Diseño',3000),stage('Desarrollo',4000),stage('Entrega',3000)]
-const offer=(await one("insert into public.ofertas(solicitud_id,profesional_id,precio,tiempo_estimado,descripcion,modalidad_pago,plan_hitos,comision_proveedor_porcentaje,comision_proveedor_minima,comision_proveedor_prevista,pago_neto_proveedor_previsto) values($1,$2,100,4,'Presupuesto','hitos',$3,10,2,10,90) returning id",[request,ids.owner,JSON.stringify(plan)])).id
+const ofertar = fases => one("insert into public.ofertas(solicitud_id,profesional_id,precio,tiempo_estimado,descripcion,modalidad_pago,plan_hitos,comision_proveedor_porcentaje,comision_proveedor_minima,comision_proveedor_prevista,pago_neto_proveedor_previsto) values($1,$2,100,4,'Presupuesto','hitos',$3,10,2,10,90) returning id",[request,ids.owner,JSON.stringify(fases)])
+await error(() => ofertar(tarde(plan)), /fecha final/, 'A provider cannot publish late dates for an existing request')
+const offer=(await ofertar(plan)).id
 let state=await rpc('obtener_plan_oferta',[offer])
+check(state.fecha_final === limite, 'Offer editor receives the request deadline')
 check(state.plan_version===1 && state.plan_aceptado_proveedor && !state.plan_aceptado_cliente,'Initial offer carries provider consent only')
 await error(()=>db.query('update public.ofertas set plan_aceptado_cliente=true where id=$1',[offer]),/ambas partes/,'Provider cannot forge client consent through table update')
 await error(()=>db.query('update public.ofertas set precio=200 where id=$1',[offer]),/suma/,'Existing offer editor cannot break sum')
@@ -22,6 +50,11 @@ await role('authenticated',ids.outsider)
 await error(()=>rpc('obtener_plan_oferta',[offer]),/permiso/,'Outsider cannot read private plan')
 await role('authenticated',ids.client)
 await error(()=>rpc('aceptar_oferta_y_crear_trabajo',[offer,request,ids.owner,null]),/última versión/,'Old acceptance path cannot contract unseen milestones')
+await error(()=>rpc('proponer_plan_oferta',[offer,'hitos',JSON.stringify(tarde(plan)),1]),/fecha final/,'Counteroffers must also meet the requested date')
+await adelantar(request, '2027-03-19')
+await error(()=>rpc('responder_plan_oferta',[offer,1,true]),/fecha final/,'Acceptance rechecks deadlines changed after proposing')
+await error(()=>rpc('aceptar_oferta_y_crear_trabajo',[offer,request,ids.owner,null,1]),/fecha final/,'Contract creation rechecks the latest deadline')
+await adelantar(request, limite)
 plan=[plan[0],stage('Instalación',2500),stage('Pruebas',1500),plan[2]]
 state=await rpc('proponer_plan_oferta',[offer,'hitos',JSON.stringify(plan),1])
 check(state.plan_version===2 && state.plan_hitos.length===4 && state.plan_aceptado_cliente && !state.plan_aceptado_proveedor,'Client adds/removes milestones and resets counterpart consent')
@@ -37,6 +70,7 @@ check(contract.trabajo.modalidad_pago==='hitos','Accepted contract snapshots pay
 const document=await rpc('documento_contratacion',[job])
 check(document.trabajo.modalidad_pago==='hitos' && document.trabajo.plan_version===2 && document.trabajo.estado==='pendiente_pago','Actual contract-document RPC includes milestone mode, version and state')
 state=await rpc('obtener_plan_hitos',[job])
+check(state.fecha_final === limite, 'Both contract parties can read the requested deadline')
 check(state.hitos.length===4 && state.hitos.reduce((a,h)=>a+h.comision_cliente_centimos,0)===1000,'Contract fee is allocated once in cents')
 check(!JSON.stringify(state).includes('comision_proveedor_centimos'),'Client snapshot hides provider fee')
 await role('authenticated',ids.owner)
@@ -45,6 +79,7 @@ check(!JSON.stringify(state).includes('comision_cliente_centimos'),'Provider sna
 await error(()=>db.query('select * from public.trabajos_hitos'),/permission denied/,'Tables cannot leak other party fees')
 await error(()=>db.query("update public.trabajos_hitos set importe_centimos=1 where trabajo_id=$1",[job]),/permission denied/,'Direct contract milestone mutation denied')
 const alternative=[plan[0],stage('Nuevo alcance',4000),plan[3]]
+await error(()=>rpc('proponer_plan_trabajo',[job,'hitos',JSON.stringify(tarde(alternative)),2]),/fecha final/,'A contract amendment cannot introduce a late milestone')
 state=await rpc('proponer_plan_trabajo',[job,'hitos',JSON.stringify(alternative),2])
 check(state.propuesta.version===3 && state.hitos.length===4,'Pending changes leave effective plan unchanged')
 await role('authenticated',ids.client)

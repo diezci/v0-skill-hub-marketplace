@@ -1,8 +1,33 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
-import { validarHitosSugeridos, validarPlanHitos, repartirComisionesHitos } from '../lib/hitos.ts'
+import { validarFechasHitos, validarHitosSugeridos, validarPresupuestoHitos, validarPlanHitos, repartirComisionesHitos } from '../lib/hitos.ts'
+import { PRECIO_MAX } from '../lib/precios.ts'
 const stage = (cents) => ({id:randomUUID(),titulo:'Hito',descripcion:'',importe_centimos:cents,criterio_aceptacion:'Entrega comprobada',fecha_limite:'2027-02-20'})
+test('known dates follow stage order, allow the last day and respect the requested deadline', () => {
+  const limite = '2027-03-01'
+  const fechas = (...dias) => dias.map(fecha_limite => ({ ...stage(100), fecha_limite }))
+  assert.equal(validarPresupuestoHitos(fechas('2027-02-28', '', limite), 300, limite), null)
+  assert.equal(validarPlanHitos(fechas(limite, limite), 200, limite), null)
+  assert.match(validarPlanHitos(fechas(limite, '2027-03-02'), 200, limite), /fecha final/)
+  assert.match(validarPresupuestoHitos(fechas('2027-03-02', ''), 200, limite), /fecha final/)
+  assert.match(validarFechasHitos(fechas(limite, '', '2027-02-28')), /orden de las fases/)
+  assert.equal(validarFechasHitos(fechas('', '2028-02-29'), null), null)
+})
+test('a published request allocates its exact maximum while dates and criteria remain optional', () => {
+ const proposed = [101, 200].map(n => ({ ...stage(n), fecha_limite: '', criterio_aceptacion: '' }))
+ assert.equal(validarPresupuestoHitos(proposed, 301), null)
+ for (const total of [300, 302]) assert.match(validarPresupuestoHitos(proposed, total), /suma/)
+ for (const total of [NaN, Infinity, null, undefined, -1, 0, 99, 301.1, PRECIO_MAX * 100 + 1]) {
+   assert.match(validarPresupuestoHitos(proposed, total), /presupuesto máximo total/)
+ }
+ assert.equal(validarPresupuestoHitos([stage(PRECIO_MAX * 100 - 50), stage(50)], PRECIO_MAX * 100), null)
+ assert.equal(validarPresupuestoHitos([stage(50), stage(50)], 100), null)
+ assert.match(validarPresupuestoHitos([stage(49), stage(51)], 100), /mínimo/)
+ assert.match(validarPresupuestoHitos([stage(100)], 100), /dos hitos/)
+ assert.match(validarPresupuestoHitos([], 100), /dos hitos/)
+ assert.match(validarPresupuestoHitos([{ ...proposed[0], importe_centimos: 100.1 }, proposed[1]], 300), /decimales/)
+})
 test('drafts admit optional amount, criteria and date; contractual plans do not', () => {
  const drafts=[{...stage(0),criterio_aceptacion:'',fecha_limite:''}]
  assert.equal(validarHitosSugeridos(drafts),null)

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { isDeepStrictEqual } from 'node:util'
 import { readFileSync } from 'node:fs'
 import vm from 'node:vm'
 import ts from 'typescript'
@@ -21,6 +22,56 @@ const ids = {
   escrow: '10000000-0000-4000-8000-000000000003', cliente: '10000000-0000-4000-8000-000000000004',
   pro: '10000000-0000-4000-8000-000000000005',
 }
+
+test('new and edited request budgets must balance in cents, and single payment stays independent', async () => {
+  const proposed = [ids.hito, ids.escrow].map(id => ({ id, titulo: 'Fase', importe_centimos: 58, criterio_aceptacion: '', fecha_limite: '' }))
+  let stored = { cliente_id: ids.cliente, estado: 'abierta', titulo: 'Trabajo', descripcion: 'Descripción completa del servicio', ubicacion: 'Madrid', categoria_id: null, presupuesto_max: 1.16, modalidad_pago: 'hitos', hitos_sugeridos: proposed }
+  const writes = []
+  const supabase = {
+    auth: { getUser: async () => ({ data: { user: { id: ids.cliente } } }) },
+    from(table) {
+      const builder = {
+        select() { return this }, eq() { return this }, ilike() { return this }, neq() { return this }, limit() { return this },
+        in() { return { data: [] } },
+        maybeSingle: async () => ({ data: table === 'solicitudes' ? stored : table === 'categorias' ? { id: 'categoria' } : null }),
+        insert(row) { writes.push(row); return this }, update(row) { writes.push(row); return this },
+        single: async () => ({ data: { id: 'demanda' } }),
+      }
+      return builder
+    },
+  }
+  const actions = compile('app/actions/solicitudes.ts', {
+    'node:util': { isDeepStrictEqual }, '@/lib/supabase/server': { createClient: async () => supabase },
+    '@/lib/notificaciones-contexto': { construirLinkNotificacion() {} }, '@/lib/i18n-servidor': { textoServidor: async s => s },
+    '@/lib/supabase/admin': {}, 'next/cache': { revalidatePath() {} }, 'next/server': { after() {} }, './invitaciones': {},
+    '@/lib/empresas/identidad': { validarEmpresaOperacion: async () => null }, '@/lib/historial-contratos': {},
+    '@/lib/moderacion': { errorContenidoProhibido: () => null, evaluarContenidoSolicitud: () => ({ permitido: true }) },
+    '@/lib/categorias': { CATEGORIAS_SERVICIO_NOMBRES: ['Servicio'] }, '@/lib/urgencias': { esFechaISOValida: () => true, fechaHoyEnEspana: () => '2027-01-01' },
+    '@/lib/precios': compile('lib/precios.ts'), '@/lib/hitos': domain,
+  })
+  const data = { ...stored, categoria_id: 'Servicio', urgencia: 'media' }
+  const conFechas = proposed.map(h => ({ ...h, fecha_limite: '2027-03-20' }))
+  assert.match((await actions.crearSolicitud({ ...data, fecha_necesaria: '2027-03-19', hitos_sugeridos: conFechas })).error, /fecha final/)
+  stored = { ...stored, fecha_necesaria: '2027-03-20', hitos_sugeridos: conFechas }
+  assert.match((await actions.actualizarSolicitud('demanda', { fecha_necesaria: '2027-03-19' })).error, /fecha final/)
+  assert.match((await actions.actualizarSolicitud('demanda', { hitos_sugeridos: [{ ...conFechas[0], fecha_limite:'2027-03-21' },conFechas[1]] })).error, /fecha final/)
+  for (const max of [null, undefined, 1.159, 1.15, 1.17]) {
+    assert.ok((await actions.crearSolicitud({ ...data, presupuesto_max: max })).error)
+    assert.ok((await actions.actualizarSolicitud('demanda', { presupuesto_max: max ?? null })).error)
+  }
+  assert.equal(writes.length, 0)
+  assert.equal((await actions.crearSolicitud(data)).error, undefined)
+  assert.equal(writes[0].presupuesto_max, 1.16)
+  assert.equal((await actions.crearSolicitud({ ...data, modalidad_pago: 'unico', presupuesto_max: undefined })).error, undefined)
+  assert.equal(writes[1].hitos_sugeridos.length, 0)
+  const revised = [{ ...proposed[0], importe_centimos: 57 }, proposed[1]]
+  assert.equal((await actions.actualizarSolicitud('demanda', { presupuesto_max: 1.15, hitos_sugeridos: revised })).error, undefined)
+  assert.equal(writes[2].presupuesto_max, 1.15)
+  assert.equal(writes[2].hitos_sugeridos, revised)
+  stored = { ...stored, presupuesto_max: null, hitos_sugeridos: [{ ...proposed[0], importe_centimos: 0 }] }
+  assert.equal((await actions.actualizarSolicitud('demanda', { titulo: 'Otro título', presupuesto_max: null, hitos_sugeridos: structuredClone(stored.hitos_sugeridos) })).error, undefined)
+  assert.equal(writes[3].hitos_sugeridos, undefined)
+})
 function fixture(options = {}) {
   const calls = [], created = [], closed = [], conciliated = [], liquidated = [], queries = []
   let checks = 0

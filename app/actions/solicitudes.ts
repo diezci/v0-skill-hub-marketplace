@@ -1,5 +1,6 @@
 "use server"
 
+import { isDeepStrictEqual } from "node:util"
 import { construirLinkNotificacion } from "@/lib/notificaciones-contexto"
 import { textoServidor } from "@/lib/i18n-servidor"
 
@@ -15,7 +16,13 @@ import { CATEGORIAS_SERVICIO_NOMBRES } from "@/lib/categorias"
 import { esFechaISOValida, fechaHoyEnEspana } from "@/lib/urgencias"
 import { esRangoPresupuestoValido } from "@/lib/precios"
 import { seleccionarContratoVigente, seleccionarEscrowContrato } from "@/lib/historial-contratos"
-import { validarHitosSugeridos, type HitoBorrador, type ModalidadPago } from "@/lib/hitos"
+import { validarFechasHitos, validarPresupuestoHitos, type HitoBorrador, type ModalidadPago } from "@/lib/hitos"
+
+function validarPlanDemanda(hitos: unknown, presupuestoMax: number | null | undefined, fechaFinal?: string | null) {
+  // La conversión de vuelta admite 1,15 € sin redondear un tercer decimal enviado por un cliente.
+  const centimos = typeof presupuestoMax === "number" ? Math.round(presupuestoMax * 100) : NaN
+  return validarPresupuestoHitos(hitos, centimos / 100 === presupuestoMax ? centimos : NaN, fechaFinal)
+}
 
 function claveCategoria(nombre: string) {
   return nombre
@@ -110,8 +117,10 @@ export async function crearSolicitud(formData: {
   const modalidadPago = formData.modalidad_pago ?? "unico"
   if (!["unico", "hitos"].includes(modalidadPago)) return { error: "Elige pago único o por hitos." }
   const hitosSugeridos = modalidadPago === "hitos" ? formData.hitos_sugeridos ?? [] : []
-  const errorHitos = validarHitosSugeridos(hitosSugeridos)
-  if (errorHitos) return { error: errorHitos }
+  if (modalidadPago === "hitos") {
+    const errorHitos = validarPlanDemanda(hitosSugeridos, formData.presupuesto_max, formData.fecha_necesaria)
+    if (errorHitos) return { error: await textoServidor(errorHitos) }
+  }
   const moderacionHitos = errorContenidoProhibido(...hitosSugeridos.flatMap((hito) => [hito.titulo, hito.descripcion, hito.criterio_aceptacion]))
   if (moderacionHitos) return { error: await textoServidor(moderacionHitos) }
 
@@ -323,6 +332,7 @@ export async function actualizarSolicitud(
     // ver el comentario del update.
     presupuesto_min?: number | null
     presupuesto_max?: number | null
+    hitos_sugeridos?: HitoBorrador[]
     urgencia?: string
     fecha_necesaria?: string | null
   },
@@ -345,7 +355,7 @@ export async function actualizarSolicitud(
   // Solo se puede editar una demanda propia que siga abierta (sin trabajo en curso).
   const { data: solicitud } = await supabase
     .from("solicitudes")
-    .select("cliente_id, estado, titulo, descripcion, ubicacion, categoria_id, presupuesto_min, presupuesto_max")
+    .select("cliente_id, estado, titulo, descripcion, ubicacion, categoria_id, presupuesto_min, presupuesto_max, modalidad_pago, hitos_sugeridos, fecha_necesaria")
     .eq("id", id)
     .maybeSingle()
 
@@ -362,6 +372,21 @@ export async function actualizarSolicitud(
     campos.presupuesto_max === undefined ? solicitud.presupuesto_max : campos.presupuesto_max
   if (!esRangoPresupuestoValido(presupuestoMinFinal, presupuestoMaxFinal)) {
     return { error: await textoServidor("El presupuesto debe usar importes no negativos y el mínimo no puede superar el máximo.") }
+  }
+  const cambianHitos = campos.hitos_sugeridos !== undefined && !isDeepStrictEqual(campos.hitos_sugeridos, solicitud.hitos_sugeridos)
+  const fechaFinal = campos.fecha_necesaria === undefined ? solicitud.fecha_necesaria : campos.fecha_necesaria
+  if (cambianHitos || (solicitud.modalidad_pago === "hitos" && presupuestoMaxFinal !== solicitud.presupuesto_max)) {
+    if (solicitud.modalidad_pago !== "hitos") return { error: await textoServidor("El pago único no tiene hitos") }
+    const hitos = campos.hitos_sugeridos === undefined ? solicitud.hitos_sugeridos : campos.hitos_sugeridos
+    const errorHitos = validarPlanDemanda(hitos, presupuestoMaxFinal, fechaFinal)
+    if (errorHitos) return { error: await textoServidor(errorHitos) }
+    if (cambianHitos) {
+      const moderacion = errorContenidoProhibido(...hitos.flatMap((h: HitoBorrador) => [h.titulo, h.descripcion, h.criterio_aceptacion]))
+      if (moderacion) return { error: await textoServidor(moderacion) }
+    }
+  } else if (solicitud.modalidad_pago === "hitos" && fechaFinal !== solicitud.fecha_necesaria) {
+    const errorFechas = validarFechasHitos(solicitud.hitos_sugeridos, fechaFinal)
+    if (errorFechas) return { error: await textoServidor(errorFechas) }
   }
 
   const titulo = textoSolicitud(
@@ -503,6 +528,7 @@ export async function actualizarSolicitud(
   if (campos.titulo !== undefined) cambios.titulo = titulo.valor
   if (campos.descripcion !== undefined) cambios.descripcion = descripcion.valor
   if (campos.ubicacion !== undefined) cambios.ubicacion = ubicacion.valor
+  if (cambianHitos) cambios.hitos_sugeridos = campos.hitos_sugeridos
   if (categoriaUuid !== undefined) cambios.categoria_id = categoriaUuid
 
   const { data, error } = await supabase

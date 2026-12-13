@@ -56,7 +56,7 @@ const day = new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10)
 const plan = amounts => amounts.map((importe_centimos, i) => ({ id: randomUUID(), titulo: 'Fase ' + (i + 1), descripcion: 'Trabajo sintético de revisión eléctrica', criterio_aceptacion: 'Verificación conjunta del alcance entregado', fecha_limite: day, importe_centimos }))
 const draft = items => items.map(({ id, titulo, descripcion, criterio_aceptacion, fecha_limite, importe_centimos }) => ({ id, titulo, descripcion, criterio_aceptacion, fecha_limite, importe_centimos: Number(importe_centimos) }))
 async function offer(ca, pa, mode = 'hitos') {
-  const suggestion = [{ id: randomUUID(), titulo: 'Primera revisión sugerida', descripcion: '', criterio_aceptacion: '', fecha_limite: '', importe_centimos: 0 }]
+  const suggestion = plan([3500, 6500]).map(hito => ({ ...hito, criterio_aceptacion: '', fecha_limite: '' }))
   const s = ok(await request(ca, 'solicitudes', {
     cliente_id: credentials.users[ca].id, empresa_id: ca.startsWith('CE_') ? fixture.companies.cliente.id : null,
     categoria_id: fixture.categories.general, titulo: run + ' ' + ca + ' ' + mode,
@@ -65,7 +65,7 @@ async function offer(ca, pa, mode = 'hitos') {
   }), 'Create request')[0]
   report.records.push({ solicitud_id: s.id, ca, pa, mode }); await save()
   assert.equal(s.modalidad_pago, mode)
-  if (mode === 'hitos') assert.equal(s.hitos_sugeridos[0].importe_centimos, 0)
+  if (mode === 'hitos') assert.deepEqual(s.hitos_sugeridos.map(hito => hito.importe_centimos), [3500, 6500])
   const o = ok(await request(pa, 'ofertas', {
     solicitud_id: s.id, profesional_id: credentials.users[pa].id, empresa_id: pa.startsWith('PE_') ? fixture.companies.proveedor.id : null,
     precio: 100, tiempo_estimado: 2, unidad_tiempo: 'dias', descripcion: 'Presupuesto sintético para revisión eléctrica por fases.', archivos: [],
