@@ -1,6 +1,6 @@
 # Pagos por hitos
 
-Mantiene el pago único y añade un plan de pagos versionado al mismo trabajo. Entrega: [PR 99](https://github.com/diezci/v0-skill-hub-marketplace/pull/99). Las tres migraciones se aplicaron y verificaron en producción el 14 de noviembre de 2026; la evidencia de pruebas se detalla más abajo.
+Mantiene el pago único y añade un plan de pagos versionado al mismo trabajo. Entrega: [PR 99](https://github.com/diezci/v0-skill-hub-marketplace/pull/99). Las tres primeras migraciones se aplicaron en producción el 14 de noviembre de 2026. La cuarta se publicó el 13 de diciembre junto con el reparto del presupuesto y los plazos de los hitos ([PR 106](https://github.com/diezci/v0-skill-hub-marketplace/pull/106)).
 
 ## Comportamiento
 
@@ -40,7 +40,7 @@ Aplicar en orden, después de todas las migraciones anteriores del repositorio:
 
 La cuarta migración comprueba el reparto del presupuesto y las fechas de los hitos. Las propuestas, su aceptación y los cambios de plan se contrastan con la fecha final de la solicitud. Las demandas históricas conservan sus importes hasta que el cliente los edite.
 
-Las migraciones y el código forman una misma entrega. La nueva versión necesita las columnas y funciones de ambas migraciones. Conservar las funciones que despachan los contratos de pago único y el historial de pagos; no eliminar tablas para revertir una interfaz.
+Las migraciones y el código forman una misma entrega. La versión actual necesita las cuatro migraciones. Conservar las funciones que despachan los contratos de pago único y el historial de pagos; no eliminar tablas para revertir una interfaz.
 
 La tercera migración permite preparar el siguiente pago cuando el contrato por hitos ya está en curso. Reutiliza la cuenta de cobro previamente fijada, mantiene todos los permisos y no modifica la condición del pago único. Esta regresión se detectó recorriendo el segundo Checkout contra Stripe TEST y quedó cubierta también en SQL.
 
@@ -51,8 +51,11 @@ Historial aplicado en producción (las versiones asignadas por el servicio difie
 | `20261114210004` | `pagos_hitos_planes` |
 | `20261114210011` | `hitos_conciliacion_financiera` |
 | `20261114210019` | `hitos_destino_cobro_siguientes_fases` |
+| `20261213214114` | `presupuesto_total_demanda_hitos` |
 
-Después de aplicar las tres, `supabase/tests/hitos-release-verification.sql` aprobó sus 55 comprobaciones en producción: permisos, RLS, valores predeterminados, integridad, índices, proyecciones y conservación de las funciones de pago único. Los 26 contratos anteriores conservaron la modalidad `unico`. No se hicieron pagos ni se publicaron contratos de prueba en producción. Las dos primeras migraciones no deben repetirse tras haberse aplicado.
+Después de aplicar las tres, `supabase/tests/hitos-release-verification.sql` aprobó sus 55 comprobaciones en producción: permisos, RLS, valores predeterminados, integridad, índices, proyecciones y conservación de las funciones de pago único. Los 26 contratos anteriores conservaron la modalidad `unico`. No se hicieron pagos ni se publicaron contratos de prueba en producción.
+
+Tras la cuarta migración se repitieron las 55 comprobaciones con éxito. Se verificaron también el reparto exacto, los tres controles de escritura y las dos proyecciones con fecha final. La función de fechas aceptó entregas el último día y rechazó tanto las posteriores como las desordenadas. Antes de aplicar estas migraciones en otro entorno, comprobar el historial por nombre para evitar repetirlas.
 
 El asesor de seguridad no añadió advertencias: siguen las advertencias preexistentes. Las tres tablas internas nuevas añaden avisos informativos de RLS sin políticas; es intencionado, con todos los permisos directos de `anon` y `authenticated` revocados y acceso mediante RPC autorizadas. Referencia: [aviso RLS sin políticas](https://supabase.com/docs/guides/database/database-linter?lint=0008_rls_enabled_no_policy).
 
