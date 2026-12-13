@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 import { test } from "node:test"
+import { isDeepStrictEqual } from "node:util"
 import ts from "typescript"
 import * as jsx from "react/jsx-runtime"
 import * as z from "zod"
@@ -76,7 +77,7 @@ test("access prompt has no fields and both auth options return to the questionna
 })
 
 function fixture(account = user) {
-  const states = [], effects = [], cleanups = [], calls = { uploads: [], writes: [], refreshes: 0, pushes: [], toasts: [] }
+  const states = [], effects = [], cleanups = [], calls = { uploads: [], writes: [], refreshes: 0, pushes: [], toasts: [], validationErrors: [] }
   let cursor = 0, mounted = false, callback, authResult = { data: { user: account }, error: null }
   let recoveryError = null, publicationError = null, failedUploads = new Set()
   const hooks = {
@@ -93,18 +94,31 @@ function fixture(account = user) {
     onAuthStateChange: (fn) => { callback = fn; return { data: { subscription: { unsubscribe: () => { callback = null } } } } },
   } }
   const controls = (names) => Object.fromEntries(names.map((name) => [name, name]))
-  let formValues = { modalidadPago: "unico", hitos: [], category: "", title: "", description: "", location: "", budget: [0, 100000], urgency: "", neededDate: "" }
-  const form = { handleSubmit: (fn) => fn, control: {}, reset: (value) => { if (value) formValues = value }, getValues: () => formValues, watch: key => typeof key === "string" ? formValues[key] : ({ unsubscribe() {} }), setValue: (key, value) => { formValues[key] = value } }
+  let formValues, schema
+  const form = {
+    handleSubmit: fn => values => {
+      const parsed = schema.safeParse(values)
+      if (parsed.success) return fn(parsed.data)
+      calls.validationErrors.push(...parsed.error.issues)
+    },
+    control: {}, formState: { isSubmitted: false },
+    reset: value => { if (value) formValues = value }, getValues: () => formValues,
+    watch: key => typeof key === "string" ? formValues[key] : ({ unsubscribe() {} }),
+    setValue: (key, value) => { formValues[key] = value },
+  }
   const { default: Component } = load("components/solicitud-servicio-form.tsx", {
     react: hooks, "react/jsx-runtime": jsx, zod: z,
     "@/components/selector-identidad-empresa": { SelectorIdentidadEmpresa: "Identity" },
     "@/components/idioma-provider": { useT: () => (key, params) => key.replace(/\{(\w+)\}/g, (match, name) => params?.[name] ?? match) },
-    "@hookform/resolvers/zod": { zodResolver: () => ({}) },
-    "react-hook-form": { useForm: () => form },
+    "@hookform/resolvers/zod": { zodResolver: value => { schema = value } },
+    "react-hook-form": { useForm: ({ defaultValues }) => { formValues ??= defaultValues; return form } },
     "@supabase/supabase-js": { isAuthRetryableFetchError },
     "@/lib/borrador-solicitud": drafts,
+    "@/lib/hitos": load("lib/hitos.ts", {}),
     "@/lib/hitos-borrador-ui": hitosBorrador,
-    "@/components/hitos/plan-hitos-editor": controls(["ModalidadPagoSelector", "PlanHitosEditor"]),
+    "@/components/hitos/plan-hitos-editor": { ...controls(["ModalidadPagoSelector", "PlanHitosEditor"]), nuevoHito: () => ({
+      id: crypto.randomUUID(), titulo: "", fecha_limite: "", criterio_aceptacion: "", importe_centimos: 0,
+    }) },
     "@/components/ui/button": controls(["Button"]),
     "@/components/ui/form": controls(["Form", "FormControl", "FormField", "FormItem", "FormLabel", "FormMessage"]),
     "@/components/ui/input": controls(["Input"]), "@/components/ui/textarea": controls(["Textarea"]),
@@ -126,6 +140,7 @@ function fixture(account = user) {
   })
   return {
     calls,
+    form,
     render() { cursor = 0; let element = Component({ embedded: true, usuarioId: account.id }); effects.splice(0).forEach((effect) => cleanups.push(effect())); const wasMounted = mounted; mounted = true; if (!wasMounted) { cursor = 0; element = Component({ embedded: true, usuarioId: account.id }) }; return element },
     emit(session) { callback("SIGNED_IN", session) },
     setAuth(result) { authResult = result },
@@ -156,7 +171,105 @@ test("refreshing the same session keeps the questionnaire available", () => {
   f.cleanup()
 })
 
-const values = { modalidadPago: "unico", hitos: [], category: "synthetic", title: "Synthetic request", description: "Synthetic test description", location: "Madrid", budget: [50, 100], urgency: "flexible", neededDate: "" }
+const values = { modalidadPago: "unico", presupuestoHitos: "", hitos: [], category: "synthetic", title: "Synthetic request", description: "Synthetic test description", location: "Madrid", budget: [50, 100], urgency: "flexible", neededDate: "" }
+
+test("milestone selection preserves both budgets and initializes two phases only once", () => {
+  const f = fixture()
+  const choose = mode => walk(f.render()).find(node => node.type === "ModalidadPagoSelector").props.onChange(mode)
+  f.render()
+  f.form.setValue("budget", [75, 300])
+  choose("hitos")
+  assert.equal(f.form.getValues().presupuestoHitos, "")
+  assert.equal(f.form.getValues().hitos.length, 2)
+  f.form.setValue("presupuestoHitos", "260,01")
+  const phases = f.form.getValues().hitos.map((h, i) => ({ ...h, titulo: `Fase ${i + 1}`, importe_centimos: 13000 + i }))
+  f.form.setValue("hitos", phases)
+  choose("unico")
+  assert.deepEqual(f.form.getValues().budget, [75, 300])
+  choose("hitos")
+  assert.equal(f.form.getValues().presupuestoHitos, "260,01")
+  assert.deepEqual(f.form.getValues().hitos, phases)
+  f.form.setValue("hitos", [])
+  choose("unico"); choose("hitos")
+  assert.deepEqual(f.form.getValues().hitos, [])
+  f.cleanup()
+})
+
+test("request publication requires the exact explicit cap regardless of the single-payment range", async () => {
+  const f = fixture()
+  const submit = walk(f.render()).find(node => node.type === "form").props.onSubmit
+  const phases = [1030, 2001].map((importe_centimos, i) => ({
+    id: crypto.randomUUID(), titulo: `Fase ${i + 1}`, fecha_limite: "", criterio_aceptacion: "", importe_centimos,
+  }))
+  const milestoneValues = { ...values, modalidadPago: "hitos", hitos: phases }
+  for (const total of ["", "30,32", "30.30", "30.310", "1e3", "-1", "100000,01"]) {
+    await submit({ ...milestoneValues, presupuestoHitos: total })
+    assert.equal(f.calls.writes.length, 0, total)
+  }
+  assert.equal(f.calls.validationErrors.length, 7)
+  await submit({ ...milestoneValues, presupuestoHitos: "30,31" })
+  assert.equal(f.calls.writes.length, 1)
+  assert.equal(f.calls.writes[0].presupuesto_max, 30.31)
+  assert.equal(f.calls.writes[0].presupuesto_min, undefined)
+  assert.deepEqual(f.calls.writes[0].hitos_sugeridos, phases)
+  f.cleanup()
+})
+
+test("publishing enforces the exact work date only when the customer selects a calendar deadline", async () => {
+  for (const [urgency, finalDate, expectedWrites] of [["exacta", "2027-02-10", 0], ["exacta", "2027-02-11", 1], ["baja", "2027-02-10", 1]]) {
+    const f = fixture()
+    const submit = walk(f.render()).find(node => node.type === "form").props.onSubmit
+    const hitos = ["", "2027-02-11"].map((fecha_limite, i) => ({
+      id: crypto.randomUUID(), titulo: `Fase ${i + 1}`, criterio_aceptacion: "", fecha_limite, importe_centimos: 500,
+    }))
+    await submit({ ...values, urgency, neededDate: finalDate, modalidadPago: "hitos", presupuestoHitos: "10", hitos })
+    assert.equal(f.calls.writes.length, expectedWrites)
+    if (expectedWrites) assert.equal(f.calls.writes[0].fecha_necesaria, urgency === "exacta" ? finalDate : undefined)
+    else assert.equal(f.calls.validationErrors.flat().some(issue => issue.path[0] === "hitos"), true)
+    f.cleanup()
+  }
+})
+
+test("an over-budget phase in the draft cannot block publishing a single-payment request", async () => {
+  const entries = new Map()
+  const store = { getItem: key => entries.get(key) ?? null, setItem: (key, value) => entries.set(key, value), removeItem: key => entries.delete(key) }
+  const fases = [{ id: crypto.randomUUID(), titulo: "Cifra por corregir", fecha_limite: "", criterio_aceptacion: "", importe_centimos: 100000100 }]
+  const valores = { ...values, modalidadPago: "hitos", presupuestoHitos: "100,00", hitos: fases }
+  assert.equal(drafts.guardarBorradorSolicitud(store, { usuarioId: user.id, empresaId: null, valores, adjuntos: [] }), true)
+  assert.deepEqual(drafts.leerBorradorSolicitud(store, user.id).valores.hitos, fases)
+  const f = fixture()
+  const submit = walk(f.render()).find(node => node.type === "form").props.onSubmit
+  await submit(valores)
+  assert.equal(f.calls.writes.length, 0)
+  await submit({ ...valores, modalidadPago: "unico" })
+  assert.equal(f.calls.writes.length, 1)
+  assert.deepEqual(f.calls.writes[0].hitos_sugeridos, [])
+  assert.equal(f.calls.writes[0].presupuesto_max, values.budget[1])
+  f.cleanup()
+})
+
+test("existing milestone drafts keep their phases and never infer a cap from the open range", () => {
+  const originalWindow = Object.getOwnPropertyDescriptor(globalThis, "window")
+  const entries = new Map()
+  const store = { getItem: key => entries.get(key) ?? null, setItem: (key, value) => entries.set(key, value), removeItem: key => entries.delete(key) }
+  const phases = [{ id: crypto.randomUUID(), titulo: "Diseño existente", fecha_limite: "", criterio_aceptacion: "", importe_centimos: 150 }]
+  Object.defineProperty(globalThis, "window", { configurable: true, value: { sessionStorage: store } })
+  try {
+    for (const [oldMax, savedTotal, expected] of [[100000, undefined, ""], [850, undefined, "850"], [850, "", ""], [850, "999,99", "999,99"]]) {
+      const valores = { ...values, modalidadPago: "hitos", hitos: phases, budget: [10, oldMax], presupuestoHitos: savedTotal }
+      assert.equal(drafts.guardarBorradorSolicitud(store, { usuarioId: user.id, empresaId: null, valores, adjuntos: [] }), true)
+      const f = fixture()
+      f.render()
+      assert.equal(f.form.getValues().presupuestoHitos, expected)
+      assert.deepEqual(f.form.getValues().hitos, phases)
+      assert.deepEqual(f.form.getValues().budget, [10, oldMax])
+      f.cleanup()
+    }
+  } finally {
+    if (originalWindow) Object.defineProperty(globalThis, "window", originalWindow)
+    else delete globalThis.window
+  }
+})
 test("expired or switched sessions cannot upload attachments or publish a filled form", async () => {
   for (const result of [
     { data: { user: null }, error: null },
@@ -277,6 +390,7 @@ test("registered user can still publish and reaches their requests", async () =>
 test("direct server action rejects both absent and anonymous users before querying data", async () => {
   for (const usuario of [null, { id: "anonymous", is_anonymous: true }]) {
     const { crearSolicitud } = load("app/actions/solicitudes.ts", {
+      "node:util": { isDeepStrictEqual },
       "@/lib/notificaciones-contexto": {}, "@/lib/i18n-servidor": { textoServidor: async (text) => text },
       "@/lib/hitos": load("lib/hitos.ts", {}),
       "@/lib/supabase/admin": {},

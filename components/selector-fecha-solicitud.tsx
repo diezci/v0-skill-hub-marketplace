@@ -31,7 +31,7 @@ export function SelectorFechaSolicitud({ value, onChange, ...triggerProps }: Pro
   const hoy = parseISO(fechaHoyEnEspana())
   const seleccionada = esFechaISOValida(value) ? parseISO(value) : undefined
   const [mesVisible, setMesVisible] = useState(hoy)
-  const etiqueta = t("Fecha exacta")
+  const etiqueta = triggerProps["aria-label"] ?? t("Fecha exacta")
   const textoFecha = seleccionada && new Intl.DateTimeFormat(idiomaFecha, { dateStyle: "long" }).format(seleccionada)
 
   function cambiarApertura(abrir: boolean) {

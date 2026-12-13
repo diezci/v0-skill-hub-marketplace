@@ -34,7 +34,8 @@ import {
 import { PROVINCIAS_ES } from "@/lib/provincias"
 import { createClient } from "@/lib/supabase/client"
 import { SolicitudServicioAcceso } from "@/components/solicitud-servicio-acceso"
-import { ModalidadPagoSelector, PlanHitosEditor } from "@/components/hitos/plan-hitos-editor"
+import { ModalidadPagoSelector, PlanHitosEditor, nuevoHito } from "@/components/hitos/plan-hitos-editor"
+import { presupuestoHitosEnCentimos, validarPresupuestoHitos } from "@/lib/hitos"
 import { hitosBorradorSchema } from "@/lib/hitos-borrador-ui"
 import {
   almacenBorradorSolicitud, borrarBorradorSolicitud, guardarBorradorSolicitud, leerBorradorSolicitud,
@@ -52,12 +53,19 @@ const crearFormSchema = (t: ReturnType<typeof useT>) => z
     location: z.string().min(2, { message: t("Ingresa tu ubicación") }),
     // Rango de presupuesto [min, max] entre 0 y 100k.
     budget: z.tuple([z.number(), z.number()]),
+    presupuestoHitos: z.string().max(16),
     urgency: z.string().min(1, { message: t("Indica la urgencia") }),
     neededDate: z.string(),
     modalidadPago: z.enum(["unico", "hitos"]),
     hitos: hitosBorradorSchema,
   })
   .superRefine((values, ctx) => {
+    if (values.modalidadPago === "hitos") {
+      const total = presupuestoHitosEnCentimos(values.presupuestoHitos)
+      const fechaFinal = values.urgency === OPCION_FECHA_EXACTA ? values.neededDate : null
+      const error = validarPresupuestoHitos(values.hitos, total, fechaFinal)
+      if (error) ctx.addIssue({ code: z.ZodIssueCode.custom, path: [total ? "hitos" : "presupuestoHitos"], message: t(error) })
+    }
     if (values.urgency !== OPCION_FECHA_EXACTA) return
     if (!esFechaISOValida(values.neededDate)) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["neededDate"], message: t("Selecciona una fecha") })
@@ -90,6 +98,7 @@ const SolicitudServicioForm = ({ embedded = false, usuarioId }: Props) => {
   const publicado = useRef(false)
   const enviando = useRef(false)
   const envioId = useRef<string | undefined>(undefined)
+  const hitosIniciados = useRef(false)
   const archivosSubidos = useRef(new Map<File, string>())
   const referenciasSubidas = useRef<SubidaBorradorSolicitud[]>([])
   const router = useRouter()
@@ -116,6 +125,7 @@ const SolicitudServicioForm = ({ embedded = false, usuarioId }: Props) => {
       description: "",
       location: "",
       budget: [0, PRECIO_MAX],
+      presupuestoHitos: "",
       urgency: "",
       neededDate: "",
       modalidadPago: "unico",
@@ -130,7 +140,16 @@ const SolicitudServicioForm = ({ embedded = false, usuarioId }: Props) => {
     envioId.current = borrador?.envioId ?? crypto.randomUUID()
     referenciasSubidas.current = borrador?.subidas ?? []
     if (borrador) {
-      form.reset({ ...borrador.valores, modalidadPago: borrador.valores.modalidadPago ?? "unico", hitos: borrador.valores.hitos ?? [] })
+      const valores = borrador.valores
+      const maximoAnterior = valores.budget[1]
+      const maximoExplicitoAnterior = valores.modalidadPago === "hitos" && maximoAnterior > 0 && maximoAnterior < PRECIO_MAX
+      form.reset({
+        ...valores,
+        modalidadPago: valores.modalidadPago ?? "unico",
+        presupuestoHitos: valores.presupuestoHitos ?? (maximoExplicitoAnterior ? String(maximoAnterior) : ""),
+        hitos: valores.hitos ?? [],
+      })
+      hitosIniciados.current = valores.modalidadPago === "hitos" || !!valores.hitos?.length || !!valores.presupuestoHitos
       setEmpresaId(borrador.empresaId)
       setAdjuntosPendientes(borrador.adjuntos)
       setBorradorRecuperado(true)
@@ -240,6 +259,7 @@ const SolicitudServicioForm = ({ embedded = false, usuarioId }: Props) => {
         const successfulUploads = uploadResults.map((r) => r!.url)
 
         const [presMin, presMax] = values.budget
+        const rangoSinElegir = presMin <= 0 && presMax >= PRECIO_MAX
         const fechaNecesaria = values.urgency === OPCION_FECHA_EXACTA ? values.neededDate : undefined
         result = await crearSolicitud({
           idempotency_key: envioId.current,
@@ -248,16 +268,10 @@ const SolicitudServicioForm = ({ embedded = false, usuarioId }: Props) => {
           titulo: values.title,
           descripcion: values.description,
           ubicacion: values.location,
-          // Se guardan las cifras que el cliente ha marcado, tal cual. Antes, si
-          // dejaba el tirador derecho en el tope se tiraba el máximo, y la tarjeta
-          // acababa enseñando "Más de 5.000€" en vez del rango publicado.
-          //
-          // La barra entera de lado a lado es la posición de partida: quien no la
-          // toca no está diciendo "de 0 a 100.000", está diciendo que no lo tiene
-          // decidido, y eso se publica como "A convenir".
-          ...(presMin <= 0 && presMax >= PRECIO_MAX
-            ? { presupuesto_min: undefined, presupuesto_max: undefined }
-            : { presupuesto_min: presMin > 0 ? presMin : undefined, presupuesto_max: presMax }),
+          presupuesto_min: values.modalidadPago === "unico" && presMin > 0 ? presMin : undefined,
+          presupuesto_max: values.modalidadPago === "hitos"
+            ? presupuestoHitosEnCentimos(values.presupuestoHitos) / 100
+            : rangoSinElegir ? undefined : presMax,
           urgencia: fechaNecesaria ? urgenciaParaFecha(fechaNecesaria) : values.urgency,
           fecha_necesaria: fechaNecesaria,
           archivos_adjuntos: successfulUploads,
@@ -301,6 +315,11 @@ const SolicitudServicioForm = ({ embedded = false, usuarioId }: Props) => {
   // Mounting an empty select first can emit an empty native change and erase
   // the restored province/date mode during hydration.
   if (!borradorPreparado) return <p role="status" className="p-6 text-center text-muted-foreground">{t("Preparando el cuestionario…")}</p>
+
+  const modalidad = form.watch("modalidadPago")
+  const etiquetaFecha = t(modalidad === "hitos" ? "Fecha final del trabajo" : "Fecha exacta")
+  const totalHitos = presupuestoHitosEnCentimos(form.watch("presupuestoHitos"))
+  const fechaFinal = form.watch("urgency") === OPCION_FECHA_EXACTA ? form.watch("neededDate") : null
 
   const formContent = (
     <Form {...form}>
@@ -391,68 +410,109 @@ const SolicitudServicioForm = ({ embedded = false, usuarioId }: Props) => {
           )}
         />
 
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <FormField
-            control={form.control}
-            name="budget"
-            render={({ field }) => (
+        <FormField
+          control={form.control}
+          name="urgency"
+          render={({ field }) => (
+            <FormItem>
+              <FormLabel className="flex items-center gap-2">
+                <Clock className="h-4 w-4 text-emerald-500" />{t("¿Cuándo necesitas el trabajo?")}</FormLabel>
+              <Select onValueChange={value => {
+                field.onChange(value)
+                if (form.formState.isSubmitted) void form.trigger("hitos")
+              }} value={field.value}>
+                <FormControl>
+                  <SelectTrigger>
+                    <SelectValue placeholder={t("¿Cuándo lo necesitas?")} />
+                  </SelectTrigger>
+                </FormControl>
+                <SelectContent>
+                  {URGENCIAS.map((u) => (
+                    <SelectItem key={u.id} value={u.id}>
+                      {t(u.etiqueta)}
+                    </SelectItem>
+                  ))}
+                  <SelectItem value={OPCION_FECHA_EXACTA}>{t("En una fecha concreta")}</SelectItem>
+                </SelectContent>
+              </Select>
+              <FormMessage />
+              {field.value === OPCION_FECHA_EXACTA && (
+                <FormField
+                  control={form.control}
+                  name="neededDate"
+                  render={({ field: dateField }) => (
+                    <FormItem className="pt-2">
+                      <FormLabel>{etiquetaFecha}</FormLabel>
+                      <FormControl>
+                        <SelectorFechaSolicitud
+                          {...dateField}
+                          aria-label={etiquetaFecha}
+                          disabled={isSubmitting}
+                          onChange={fecha => {
+                            dateField.onChange(fecha)
+                            if (form.formState.isSubmitted) void form.trigger("hitos")
+                          }}
+                        />
+                      </FormControl>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+              )}
+            </FormItem>
+          )}
+        />
+
+        <div className="space-y-4 rounded-xl border p-4">
+          <ModalidadPagoSelector
+            value={modalidad}
+            onChange={value => {
+              if (value === "hitos" && !hitosIniciados.current) {
+                hitosIniciados.current = true
+                form.setValue("hitos", [nuevoHito(), nuevoHito()], { shouldDirty: true })
+              }
+              form.setValue("modalidadPago", value, { shouldDirty: true })
+              if (form.formState.isSubmitted) void form.trigger(["presupuestoHitos", "hitos"])
+            }}
+            disabled={isSubmitting}
+            sugerencia
+          />
+          {modalidad === "unico" ? (
+            <FormField control={form.control} name="budget" render={({ field }) => (
               <FormItem>
                 <FormLabel className="flex items-center gap-2">
-                  <Euro className="h-4 w-4 text-emerald-500" />{t("Presupuesto estimado")}</FormLabel>
+                  <Euro className="h-4 w-4 text-emerald-500" />{t("Presupuesto estimado")}
+                </FormLabel>
                 <FormControl>
                   <RangoPrecio value={field.value} onChange={field.onChange} progresivo />
                 </FormControl>
                 <FormMessage />
               </FormItem>
-            )}
-          />
-
-          <FormField
-            control={form.control}
-            name="urgency"
-            render={({ field }) => (
-              <FormItem>
-                <FormLabel className="flex items-center gap-2">
-                  <Clock className="h-4 w-4 text-emerald-500" />{t("¿Cuándo necesitas el trabajo?")}</FormLabel>
-                <Select onValueChange={field.onChange} value={field.value}>
+            )} />
+          ) : (
+            <>
+              <FormField control={form.control} name="presupuestoHitos" render={({ field }) => (
+                <FormItem>
+                  <FormLabel>{t("Presupuesto máximo total (€)")}</FormLabel>
                   <FormControl>
-                    <SelectTrigger>
-                      <SelectValue placeholder={t("¿Cuándo lo necesitas?")} />
-                    </SelectTrigger>
+                    <Input {...field} inputMode="decimal" maxLength={16} placeholder="0,00" required
+                      className="max-w-64 text-base font-semibold tabular-nums" disabled={isSubmitting}
+                      onChange={event => {
+                        field.onChange(event)
+                        if (form.formState.isSubmitted) void form.trigger("hitos")
+                      }}
+                    />
                   </FormControl>
-                  <SelectContent>
-                    {URGENCIAS.map((u) => (
-                      <SelectItem key={u.id} value={u.id}>
-                        {t(u.etiqueta)}
-                      </SelectItem>
-                    ))}
-                    <SelectItem value={OPCION_FECHA_EXACTA}>{t("En una fecha concreta")}</SelectItem>
-                  </SelectContent>
-                </Select>
-                <FormMessage />
-                {field.value === OPCION_FECHA_EXACTA && (
-                  <FormField
-                    control={form.control}
-                    name="neededDate"
-                    render={({ field: dateField }) => (
-                      <FormItem className="pt-2">
-                        <FormLabel>{t("Fecha exacta")}</FormLabel>
-                        <FormControl>
-                          <SelectorFechaSolicitud {...dateField} disabled={isSubmitting} />
-                        </FormControl>
-                        <FormMessage />
-                      </FormItem>
-                    )}
-                  />
-                )}
-              </FormItem>
-            )}
-          />
-        </div>
-
-        <div className="space-y-4 rounded-xl border p-4">
-          <ModalidadPagoSelector value={form.watch("modalidadPago")} onChange={value => form.setValue("modalidadPago", value, { shouldDirty: true })} disabled={isSubmitting} sugerencia />
-          {form.watch("modalidadPago") === "hitos" && <PlanHitosEditor value={form.watch("hitos")} onChange={value => form.setValue("hitos", value, { shouldDirty: true })} disabled={isSubmitting} sugerencia />}
+                  <FormMessage />
+                </FormItem>
+              )} />
+              <FormField control={form.control} name="hitos" render={({ field, fieldState }) => (
+                <PlanHitosEditor value={field.value} onChange={field.onChange} totalCentimos={totalHitos} fechaFinal={fechaFinal}
+                  disabled={isSubmitting} sugerencia error={fieldState.error?.message}
+                />
+              )} />
+            </>
+          )}
         </div>
 
         {/* File attachments */}

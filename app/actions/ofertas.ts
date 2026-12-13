@@ -88,7 +88,7 @@ export async function crearOferta(formData: {
   // servidor porque ocultar el botón no basta.
   const { data: solicitudDeLaOferta, error: solicitudError } = await supabase
     .from("solicitudes")
-    .select("cliente_id, estado, empresa_id")
+    .select("cliente_id, estado, empresa_id, fecha_necesaria")
     .eq("id", formData.solicitud_id)
     .maybeSingle()
 
@@ -123,8 +123,8 @@ export async function crearOferta(formData: {
   if (!["unico", "hitos"].includes(modalidadPago)) return { error: "Elige pago único o por hitos." }
   const planHitos = modalidadPago === "hitos" ? formData.plan_hitos ?? [] : []
   if (modalidadPago === "hitos") {
-    const errorHitos = validarPlanHitos(planHitos, Math.round(formData.precio * 100))
-    if (errorHitos) return { error: errorHitos }
+    const errorHitos = validarPlanHitos(planHitos, Math.round(formData.precio * 100), solicitudDeLaOferta.fecha_necesaria)
+    if (errorHitos) return { error: await textoServidor(errorHitos) }
     const moderacion = errorContenidoProhibido(...planHitos.flatMap((hito) => [hito.titulo, hito.descripcion, hito.criterio_aceptacion]))
     if (moderacion) return { error: await textoServidor(moderacion) }
   }

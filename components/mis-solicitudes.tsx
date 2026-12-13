@@ -2,7 +2,9 @@
 
 import Link from "next/link"
 import { EnlaceJustificante } from "@/components/enlace-justificante"
-import { TarjetaTrabajoHitos } from "@/components/hitos/resumen-plan-hitos"
+import { HitosSolicitud, TarjetaTrabajoHitos } from "@/components/hitos/resumen-plan-hitos"
+import { PlanHitosEditor } from "@/components/hitos/plan-hitos-editor"
+import { presupuestoHitosEnCentimos, validarFechasHitos, validarPresupuestoHitos, type HitoBorrador } from "@/lib/hitos"
 import { solicitarReautenticacion } from "@/lib/auth-redirect"
 
 import { calendarContractDate } from "@/lib/calendar-work-dates"
@@ -117,6 +119,7 @@ function MisSolicitudesContenido() {
     ubicacion: "",
     presupuesto_min: "",
     presupuesto_max: "",
+    hitos: [] as HitoBorrador[],
     urgencia: "media",
     fecha_necesaria: "",
   })
@@ -150,14 +153,30 @@ function MisSolicitudesContenido() {
       ubicacion: solicitud.ubicacion || "",
       presupuesto_min: solicitud.presupuesto_min?.toString() || "",
       presupuesto_max: solicitud.presupuesto_max?.toString() || "",
+      hitos: solicitud.hitos_sugeridos ?? [],
       urgencia: solicitud.fecha_necesaria ? OPCION_FECHA_EXACTA : solicitud.urgencia || "media",
       fecha_necesaria: solicitud.fecha_necesaria || "",
     })
     setEditSolicitud({ ...solicitud, envioCopia: crypto.randomUUID() })
   }
 
+  const editaPorHitos = editSolicitud?.modalidad_pago === "hitos"
+  const maximoEdicion = editForm.presupuesto_max === "" ? null : Number(editForm.presupuesto_max)
+  const totalEdicion = presupuestoHitosEnCentimos(editForm.presupuesto_max)
+  const cambiaReparto = editaPorHitos && (
+    editSolicitud.historial_pagado ||
+    maximoEdicion !== (editSolicitud.presupuesto_max == null ? null : Number(editSolicitud.presupuesto_max)) ||
+    JSON.stringify(editForm.hitos) !== JSON.stringify(editSolicitud.hitos_sugeridos ?? [])
+  )
+  const fechaFinalEdicion = editForm.urgencia === OPCION_FECHA_EXACTA ? editForm.fecha_necesaria || null : null
+  const cambiaFechaFinal = editaPorHitos && fechaFinalEdicion !== (editSolicitud.fecha_necesaria ?? null)
+  const errorReparto = cambiaReparto
+    ? validarPresupuestoHitos(editForm.hitos, totalEdicion, fechaFinalEdicion)
+    : cambiaFechaFinal ? validarFechasHitos(editForm.hitos, fechaFinalEdicion) : null
+
   const handleGuardarEdicion = async () => {
     if (!editSolicitud) return
+    if (errorReparto) return
     if (!editForm.categoria || !editForm.titulo.trim() || editForm.descripcion.trim().length < 10) {
       toast({ title: t("Faltan datos"), description: t("Selecciona una categoría y añade un título y una descripción (mín. 10 caracteres)."), variant: "destructive" })
       return
@@ -173,8 +192,7 @@ function MisSolicitudesContenido() {
       })
       return
     }
-    const fechaNecesaria =
-      editForm.urgencia === OPCION_FECHA_EXACTA ? editForm.fecha_necesaria : null
+    const fechaNecesaria = fechaFinalEdicion
     setActionLoading(true)
     const campos = {
       categoria_id: editForm.categoria,
@@ -183,13 +201,17 @@ function MisSolicitudesContenido() {
       ubicacion: editForm.ubicacion,
       // null, no undefined: dejar el campo vacío significa "quítalo", y con
       // undefined la cifra vieja se quedaba puesta.
-      presupuesto_min: editForm.presupuesto_min ? Number.parseFloat(editForm.presupuesto_min) : null,
-      presupuesto_max: editForm.presupuesto_max ? Number.parseFloat(editForm.presupuesto_max) : null,
+      presupuesto_min: editaPorHitos
+        ? (cambiaReparto ? null : undefined)
+        : (editForm.presupuesto_min ? Number.parseFloat(editForm.presupuesto_min) : null),
+      presupuesto_max: !editaPorHitos || cambiaReparto ? maximoEdicion : undefined,
+      ...(cambiaReparto && { hitos_sugeridos: editForm.hitos }),
       urgencia: fechaNecesaria ? urgenciaParaFecha(fechaNecesaria) : editForm.urgencia,
       fecha_necesaria: fechaNecesaria,
     }
     const result = editSolicitud.historial_pagado
       ? await crearSolicitud({ ...campos, empresa_id: editSolicitud.empresa_id, idempotency_key: editSolicitud.envioCopia,
+          modalidad_pago: editSolicitud.modalidad_pago ?? "unico",
           presupuesto_min: campos.presupuesto_min ?? undefined, presupuesto_max: campos.presupuesto_max ?? undefined,
           fecha_necesaria: campos.fecha_necesaria ?? undefined, archivos_adjuntos: editSolicitud.archivos || [] })
       : await actualizarSolicitud(editSolicitud.id, campos)
@@ -702,6 +724,7 @@ function MisSolicitudesContenido() {
                   )}
 
                   <p className="text-sm text-muted-foreground mb-4">{solicitud.descripcion}</p>
+                  <HitosSolicitud solicitud={solicitud} className="mb-4" />
 
                   {/* Archivos que el cliente adjuntó al publicar la demanda */}
                   {Array.isArray(solicitud.archivos) && solicitud.archivos.length > 0 && (
@@ -880,7 +903,7 @@ function MisSolicitudesContenido() {
           ) : (
             lista.map((solicitud) => {
               const trabajo = solicitud.trabajo
-              if (trabajo?.modalidad_pago === "hitos") return <TarjetaTrabajoHitos key={solicitud.id} id={`solicitud-${solicitud.id}`} trabajo={trabajo} titulo={solicitud.titulo} className={estiloAviso(solicitud)} />
+              if (trabajo?.modalidad_pago === "hitos") return <TarjetaTrabajoHitos key={solicitud.id} id={`solicitud-${solicitud.id}`} trabajo={trabajo} titulo={solicitud.titulo} solicitud={solicitud} className={estiloAviso(solicitud)} />
               const diasRestantes = trabajo?.fecha_estimada_fin
                 ? calcularDiasRestantes(trabajo.fecha_estimada_fin)
                 : null
@@ -934,6 +957,7 @@ function MisSolicitudesContenido() {
                   </CardHeader>
                   <CardContent className="min-w-0 space-y-6 px-4 sm:px-6">
                     <AvisosTarjeta avisos={avisosSolicitud(solicitud)} onMarcarLeidas={marcarLeidas} />
+                    <HitosSolicitud solicitud={solicitud} />
                     <AvisoLiquidacionPago escrow={trabajo?.escrow} parte="cliente" />
                     {/* Professional Info */}
                     <div className="flex min-w-0 flex-col items-stretch gap-4 rounded-lg bg-muted/50 p-4 sm:flex-row sm:items-center">
@@ -1243,6 +1267,7 @@ function MisSolicitudesContenido() {
                         )}
                       </div>
                     </div>
+                    <HitosSolicitud solicitud={solicitud} className="mt-3" />
                     <AvisoLiquidacionPago escrow={solicitud.trabajo?.escrow} parte="cliente" />
                   </CardContent>
                 </Card>
@@ -1392,7 +1417,7 @@ function MisSolicitudesContenido() {
 
       {/* Editar demanda */}
       <Dialog open={!!editSolicitud} onOpenChange={(o) => !o && setEditSolicitud(null)}>
-        <DialogContent className="sm:max-w-lg">
+        <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-lg">
           <DialogHeader>
             <DialogTitle>{t(editSolicitud?.historial_pagado ? "Publicar una copia" : "Editar demanda")}</DialogTitle>
             <DialogDescription>{t(editSolicitud?.historial_pagado ? "Revisa las nuevas condiciones. La demanda y el contrato anteriores se conservarán sin cambios." : "Modifica los datos de tu demanda. Solo es posible mientras siga abierta.")}</DialogDescription>
@@ -1423,7 +1448,42 @@ function MisSolicitudesContenido() {
               <label htmlFor="demanda-ubicacion" className="text-sm font-medium">{t("Ubicación")}</label>
               <Input id="demanda-ubicacion" value={editForm.ubicacion} onChange={(e) => setEditForm({ ...editForm, ubicacion: e.target.value })} />
             </div>
-            <div className="grid grid-cols-2 gap-3">
+            <div className="space-y-1.5">
+              <label htmlFor="demanda-urgencia" className="text-sm font-medium">{t("¿Cuándo necesitas el trabajo?")}</label>
+              <select id="demanda-urgencia"
+                className="w-full h-9 rounded-md border border-input bg-background px-3 text-sm"
+                value={editForm.urgencia}
+                onChange={(e) => setEditForm({ ...editForm, urgencia: e.target.value })}
+              >
+                {/* Las mismas opciones y las mismas palabras que al publicar:
+                    antes aquí ponía "Alta/Media/Baja" y el cliente no reconocía
+                    lo que había elegido ("Esta semana", "Este mes"…). */}
+                {URGENCIAS.map((u) => (
+                  <option key={u.id} value={u.id}>
+                    {t(u.etiqueta)}
+                  </option>
+                ))}
+                <option value={OPCION_FECHA_EXACTA}>{t("En una fecha concreta")}</option>
+              </select>
+              {editForm.urgencia === OPCION_FECHA_EXACTA && (
+                <div className="space-y-1.5 pt-2">
+                  <label htmlFor="demanda-fecha-final" className="text-sm font-medium">{t(editaPorHitos ? "Fecha final del trabajo" : "Fecha exacta")}</label>
+                  <Input id="demanda-fecha-final" type="date"
+                    min={fechaHoyEnEspana()}
+                    value={editForm.fecha_necesaria}
+                    onChange={(e) => setEditForm({ ...editForm, fecha_necesaria: e.target.value })} />
+                </div>
+              )}
+            </div>
+            {editaPorHitos ? <div className="space-y-4">
+              <div className="space-y-1.5">
+                <label htmlFor="demanda-total-hitos" className="text-sm font-medium">{t("Presupuesto máximo total (€)")}</label>
+                <Input id="demanda-total-hitos" type="number" inputMode="decimal" min="1" step="0.01"
+                  value={editForm.presupuesto_max} onChange={event => setEditForm({ ...editForm, presupuesto_max: event.target.value })} />
+              </div>
+              <PlanHitosEditor sugerencia value={editForm.hitos} totalCentimos={totalEdicion} fechaFinal={fechaFinalEdicion} disabled={actionLoading}
+                onChange={hitos => setEditForm({ ...editForm, hitos })} error={errorReparto} />
+            </div> : <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1.5">
                 <label htmlFor="demanda-presupuesto_min" className="text-sm font-medium">{t("Presupuesto mín. (€)")}</label>
                 <Input
@@ -1442,37 +1502,11 @@ function MisSolicitudesContenido() {
                   onChange={(e) => setEditForm({ ...editForm, presupuesto_max: e.target.value })}
                 />
               </div>
-            </div>
-            <div className="space-y-1.5">
-              <label className="text-sm font-medium">{t("¿Cuándo necesitas el trabajo?")}</label>
-              <select
-                className="w-full h-9 rounded-md border border-input bg-background px-3 text-sm"
-                value={editForm.urgencia}
-                onChange={(e) => setEditForm({ ...editForm, urgencia: e.target.value })}
-              >
-                {/* Las mismas opciones y las mismas palabras que al publicar:
-                    antes aquí ponía "Alta/Media/Baja" y el cliente no reconocía
-                    lo que había elegido ("Esta semana", "Este mes"…). */}
-                {URGENCIAS.map((u) => (
-                  <option key={u.id} value={u.id}>
-                    {t(u.etiqueta)}
-                  </option>
-                ))}
-                <option value={OPCION_FECHA_EXACTA}>{t("En una fecha concreta")}</option>
-              </select>
-              {editForm.urgencia === OPCION_FECHA_EXACTA && (
-                <Input
-                  type="date"
-                  min={fechaHoyEnEspana()}
-                  value={editForm.fecha_necesaria}
-                  onChange={(e) => setEditForm({ ...editForm, fecha_necesaria: e.target.value })}
-                />
-              )}
-            </div>
+            </div>}
           </div>
           <DialogFooter className="gap-2">
             <Button variant="outline" className="bg-transparent" onClick={() => setEditSolicitud(null)}>{t("Cancelar")}</Button>
-            <Button onClick={handleGuardarEdicion} disabled={actionLoading}>
+            <Button onClick={handleGuardarEdicion} disabled={actionLoading || !!errorReparto}>
               {actionLoading ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <Check className="h-4 w-4 mr-2" />}{t(editSolicitud?.historial_pagado ? "Publicar copia" : "Guardar cambios")}</Button>
           </DialogFooter>
         </DialogContent>

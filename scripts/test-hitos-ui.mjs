@@ -21,6 +21,7 @@ function compile(file, dependency) {
   return module.exports
 }
 const domain = compile("lib/hitos.ts", name => { throw Error(name) })
+const urgencias = compile("lib/urgencias.ts", name => { throw Error(name) })
 const baseHitos = () => [
   { id: "10000000-0000-4000-8000-000000000001", titulo: "Preparación", descripcion: "", criterio_aceptacion: "Material recibido", fecha_limite: "2027-01-01", importe_centimos: 3000 },
   { id: "10000000-0000-4000-8000-000000000002", titulo: "Entrega", descripcion: "", criterio_aceptacion: "Entrega revisada", fecha_limite: "2027-01-02", importe_centimos: 7000 },
@@ -37,6 +38,7 @@ function harness(file, named = "default", actions = {}) {
     if (name === "react/jsx-runtime") return { jsx, jsxs: jsx }
     if (name === "@/components/idioma-provider") return { useIdioma: () => ({ t, idioma: "es" }) }
     if (name === "@/lib/hitos") return domain
+    if (name === "@/lib/urgencias") return urgencias
     if (name === "@/lib/utils") return { cn: (...args) => args.filter(Boolean).join(" ") }
     if (name === "@/lib/comisiones") return { formatearPrecio: n => `${n} €`, calcularTotalCliente: n => ({ comisionCliente: n / 10, totalCliente: n * 1.1 }), calcularPagoProveedor: n => ({ pagoNeto: n * .9 }) }
     if (name === "next/navigation") return { useParams: () => ({ ofertaId: "offer-id" }), useRouter: () => ({ push() {} }) }
@@ -46,6 +48,38 @@ function harness(file, named = "default", actions = {}) {
   return { render(props = {}) { cursor = 0; return exported[named](props) }, state(index, value) { states[index] = value } }
 }
 const button = (tree, label) => walk(tree).find(node => node.type === "Button" && text(node).trim() === label)
+
+test("request lists show the requested stages, independently of any offer or work plan", () => {
+  const resumen = harness("components/hitos/resumen-plan-hitos.tsx", "HitosSolicitud")
+  const fases = baseHitos()
+  const solicitud = { modalidad_pago: "hitos", hitos_sugeridos: fases, plan_hitos: [{ titulo: "Oferta distinta" }] }
+  const tarjeta = resumen.render({ solicitud })
+  assert.equal(tarjeta.type, "details")
+  assert.equal(tarjeta.props.open, undefined)
+  assert.match(text(tarjeta), /Hitos de la solicitud2 fasesPreparación · Entrega/)
+  assert.doesNotMatch(text(tarjeta), /Oferta distinta/)
+  const detalle = resumen.render({ solicitud, expandido: true })
+  assert.equal(detalle.props.open, true)
+  assert.equal(walk(detalle).find(n => n.props.hitos)?.props.hitos, fases)
+  assert.equal(resumen.render({ solicitud: { modalidad_pago: "unico" } }), null)
+  assert.match(text(resumen.render({ solicitud: { modalidad_pago: "hitos", hitos_sugeridos: [] } })), /Fases por concretar/)
+})
+
+test("each requested stage displays its date, amount and acceptance criterion, including older undated suggestions", () => {
+  const timeline = harness("components/hitos/resumen-plan-hitos.tsx", "ResumenPlanHitos")
+  const [primera, segunda] = baseHitos()
+  const plan = timeline.render({ hitos: [
+    { ...primera, descripcion: "Documentar el estado inicial", importe_centimos: 12345 },
+    { ...segunda, fecha_limite: "", importe_centimos: 0, criterio_aceptacion: "" },
+  ] })
+  const fases = walk(plan).filter(node => node.type === "li")
+  assert.equal(fases.length, 2)
+  assert.equal(walk(fases[0]).find(n => n.type === "time").props.dateTime, "2027-01-01")
+  assert.match(text(fases[0]), /Preparación123,45\s*€/)
+  assert.match(text(fases[0]), /Documentar el estado inicialCriterio de aceptaciónMaterial recibido/)
+  assert.match(text(fases[1]), /EntregaImporte por acordarFecha por acordar/)
+  assert.doesNotMatch(text(fases[1]), /0,00|Criterio de aceptación/)
+})
 
 test("both parties can add and remove draft milestones without altering the remaining IDs", () => {
   for (const parte of ["cliente", "proveedor"]) {
@@ -74,6 +108,50 @@ test("paid milestones cannot be edited, deleted or crossed by reordering; plan t
   assert.match(text(tree), /100,00/)
   assert.equal(domain.validarPlanHitos(hitos, 10000), null)
   assert.match(domain.validarPlanHitos([{ ...hitos[0], importe_centimos: 3001 }, hitos[1]], 10000), /suma/)
+})
+
+test("equal allocation uses whole cents and never redistributes a paid milestone", () => {
+  const editor = harness("components/hitos/plan-hitos-editor.tsx", "PlanHitosEditor")
+  let hitos = [...baseHitos(), { ...baseHitos()[1], id: randomUUID(), importe_centimos: 0 }]
+  const pagado = hitos[0]
+  const render = totalCentimos => editor.render({
+    value: hitos, onChange: next => { hitos = next }, totalCentimos, bloqueados: [pagado.id],
+  })
+  assert.equal(button(render(3099), "Repartir por igual").props.disabled, true)
+  button(render(10001), "Repartir por igual").props.onClick()
+  assert.equal(hitos[0], pagado)
+  assert.deepEqual(Array.from(hitos, h => h.importe_centimos), [3000, 3501, 3500])
+  assert.equal(walk(render(10001)).filter(n => n.props.type === "range").length, 2)
+})
+
+test("removing a phase releases its share; a lower budget leaves amounts intact until edited", () => {
+  const editor = harness("components/hitos/plan-hitos-editor.tsx", "PlanHitosEditor")
+  let hitos = baseHitos()
+  const render = totalCentimos => editor.render({
+    value: hitos, onChange: next => { hitos = next }, totalCentimos, sugerencia: true,
+  })
+  const sinTotal = render(0)
+  assert.equal(button(sinTotal, "Repartir por igual").props.disabled, true)
+  assert.match(text(sinTotal), /Indica el presupuesto total/)
+
+  const reducido = render(8000)
+  assert.match(text(reducido), /Exceso20,00/)
+  assert.deepEqual(Array.from(hitos, h => h.importe_centimos), [3000, 7000])
+  const deslizador = walk(reducido).find(n => n.props["aria-label"] === "Ajustar importe del hito 2")
+  assert.equal(deslizador.props.max, 8000)
+  assert.equal(deslizador.props.value, 7000)
+  deslizador.props.onChange({ target: { value: "7900" } })
+  assert.deepEqual(Array.from(hitos, h => h.importe_centimos), [3000, 5000])
+  assert.match(text(render(8000)), /Por repartir0,00/)
+
+  const quitar = walk(render(8000)).find(n => n.props["aria-label"] === "Quitar hito 1")
+  quitar.props.onClick()
+  const liberado = render(8000)
+  assert.match(text(liberado), /Por repartir30,00/)
+  walk(liberado).find(n => n.type === "Button" && text(n).startsWith("Asignar el resto")).props.onClick()
+  assert.equal(hitos[0].titulo, "Entrega")
+  assert.equal(hitos[0].importe_centimos, 8000)
+  assert.match(text(render(8000)), /Por repartir0,00/)
 })
 
 test("one-time and milestone modes are explicit choices with no automatic charge", () => {
@@ -183,4 +261,71 @@ test("closing an unpaid checkout is scoped to its milestone and cancellation per
   assert.equal(cancelacion.props.porHitos, true)
   assert.equal(cancelacion.props.puedeAceptarCancelacion, false)
   assert.equal(cancelacion.props.cancelacionRevision, "revision-7")
+})
+
+test("stage calendars share the explicit deadline, respect gaps and update after a date or order change", () => {
+  const editor = harness("components/hitos/plan-hitos-editor.tsx", "PlanHitosEditor")
+  const [primera, ultima] = baseHitos()
+  const intermedia = { ...primera, id: randomUUID(), fecha_limite: "" }
+  let hitos = [primera, intermedia, ultima]
+  const render = fechaFinal => editor.render({ value: hitos, onChange: value => { hitos = value }, totalCentimos: 10000, fechaFinal })
+  const campos = tree => walk(tree).filter(n => n.props.type === "date").map(n => n.props)
+  let tree = render("2027-01-02")
+  assert.match(text(tree), /2 de enero de 2027/)
+  assert.deepEqual(campos(tree).map(({min,max}) => [min,max]), [[undefined, "2027-01-02"],["2027-01-01","2027-01-02"],["2027-01-01","2027-01-02"]])
+  assert.equal(campos(tree)[2]["aria-invalid"], undefined)
+  tree = render("2027-01-01")
+  const ultimaFecha = campos(tree)[2]
+  assert.equal(ultimaFecha["aria-invalid"], true)
+  const ayuda = walk(tree).find(n => n.props.id === ultimaFecha["aria-describedby"])
+  assert.match(text(ayuda), /1 de enero de 2027/)
+  ultimaFecha.onChange({ target: { value: "2027-01-01" } })
+  assert.equal(campos(render("2027-01-01"))[2]["aria-invalid"], undefined)
+  assert.equal(campos(render(null))[2].max, undefined)
+
+  hitos = [primera, ultima]
+  tree = render(null)
+  walk(tree).find(n => n.props["aria-label"] === "Subir hito 2").props.onClick()
+  const reordenado = campos(render(null))
+  assert.deepEqual(reordenado.map(n => n["aria-invalid"]), [true, true])
+  assert.equal(reordenado[1].min, "2027-01-02")
+})
+
+test("an offer past the request deadline can be corrected or declined before acceptance and contracting", () => {
+  const page = harness("app/ofertas/[ofertaId]/plan/page.tsx")
+  const oferta = { rol: "cliente", modalidad_pago: "hitos", precio_centimos: 10000, plan_hitos: baseHitos(), fecha_final: "2027-01-01", plan_version: 3, plan_estado: "propuesto", plan_aceptado_cliente: false, plan_aceptado_proveedor: true, puede_editar: true }
+  page.state(0, oferta); page.state(2, false)
+  let tree = page.render()
+  walk(tree).find(node => node.type === "Checkbox").props.onCheckedChange(true)
+  tree = page.render()
+  assert.equal(button(tree, "Aceptar este plan").props.disabled, true)
+  assert.equal(button(tree, "Contratar con este plan").props.disabled, true)
+  assert.equal(button(tree, "No aceptar el plan").props.disabled, false)
+  assert.equal(button(tree, "Añadir, quitar o cambiar hitos").props.disabled, false)
+  page.state(0, { ...oferta, fecha_final: "2027-01-02" })
+  assert.equal(button(page.render(), "Aceptar este plan").props.disabled, false)
+  assert.equal(button(page.render(), "Contratar con este plan").props.disabled, false)
+})
+
+test("participants can decline an expired work amendment while the agreed milestones remain available", async () => {
+  const respuestas = []
+  const page = harness("components/hitos/trabajo-hitos.tsx", "PanelHitosTrabajo", {
+    responderPlanHitos: async (...args) => { respuestas.push(args); return { error: "El plan ya se ha actualizado." } },
+  })
+  const hitos = baseHitos()
+  const datos = {
+    trabajo_id: "trabajo", titulo: "Reforma", rol: "cliente", modalidad_pago: "hitos", estado: "en_progreso", plan_version: 1,
+    fecha_final: "2027-01-02", precio_centimos: 10000, puede_editar: true, puede_pagar: true, puede_entregar: false, puede_aprobar: true,
+    hitos: hitos.map((hito, i) => ({ ...hito, orden: i + 1, activo: true, estado: "pendiente", bloqueado: false })),
+    propuesta: { version: 2, base_version: 1, estado: "pendiente", propuesto_parte: "proveedor", plan_hitos: [hitos[0], { ...hitos[1], fecha_limite: "2027-01-03" }] },
+  }
+  page.state(0, datos); page.state(1, false)
+  const tree = page.render({ trabajoId: "trabajo" })
+  assert.equal(button(tree, "Aceptar cambios").props.disabled, true)
+  assert.equal(button(tree, "Rechazar cambios").props.disabled, false)
+  assert.ok(button(tree, "Añadir o quitar hitos"))
+  await button(tree, "Rechazar cambios").props.onClick()
+  assert.deepEqual(respuestas, [["trabajo", 2, false]])
+  page.state(0, { ...datos, fecha_final: "2027-01-03" })
+  assert.equal(button(page.render({ trabajoId: "trabajo" }), "Aceptar cambios").props.disabled, false)
 })

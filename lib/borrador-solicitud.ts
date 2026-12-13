@@ -8,6 +8,7 @@ const valoresSchema = z.object({
   budget: z.tuple([z.number().min(0).max(PRECIO_MAX), z.number().min(0).max(PRECIO_MAX)]),
   urgency: z.string().max(100), neededDate: z.string().max(20),
   modalidadPago: z.enum(["unico", "hitos"]).optional(),
+  presupuestoHitos: z.string().max(16).optional(),
   hitos: hitosBorradorSchema.optional(),
 })
 const subidaSchema = z.object({
@@ -85,7 +86,7 @@ export function guardarBorradorSolicitud(almacen: Almacen | null, borrador: Omit
   try {
     const dato = schema.parse({ ...borrador, version: 1, guardadoAt: ahora })
     const v = dato.valores
-    if (!v.category && !v.title && !v.description && !v.location && !v.urgency && !v.neededDate && v.modalidadPago !== "hitos" && !v.hitos?.length && !dato.empresaId && !dato.adjuntos.length && v.budget[0] === 0 && v.budget[1] === PRECIO_MAX) {
+    if (!v.category && !v.title && !v.description && !v.location && !v.urgency && !v.neededDate && v.modalidadPago !== "hitos" && !v.hitos?.length && !v.presupuestoHitos && !dato.empresaId && !dato.adjuntos.length && v.budget[0] === 0 && v.budget[1] === PRECIO_MAX) {
       borrarBorradorSolicitud(almacen, dato.usuarioId)
     } else almacen.setItem(clave(dato.usuarioId), JSON.stringify(dato))
     return true

@@ -4,7 +4,9 @@ Mantiene el pago único y añade un plan de pagos versionado al mismo trabajo. E
 
 ## Comportamiento
 
-- Al publicar una solicitud se puede elegir pago único o proponer hitos. En la solicitud, los importes, fechas y criterios pueden quedar por definir.
+- En pago único, el cliente puede indicar un rango de presupuesto. Al elegir hitos, fija un máximo total y lo reparte entre 2 y 20 fases que deben sumar ese importe al céntimo. Puede dejar las fechas y los criterios de entrega para la negociación. Si quita una fase, su importe queda disponible para las demás.
+- Si el cliente marca una fecha final concreta, todas las fases deben terminar ese día o antes. Las fechas acordadas siguen el orden de los hitos y varias fases pueden compartir día. Una urgencia aproximada deja el último día por acordar.
+- En «Solicitudes de terceros» y «Mis solicitudes» se puede desplegar el plan pedido por el cliente para consultar las fases, sus importes, sus fechas y sus criterios de aceptación.
 - El proveedor puede presupuestar con pago único o con entre 2 y 20 hitos. Un plan contractual requiere título, importe, fecha y criterio verificable de aceptación para cada hito. La suma debe coincidir con el precio del presupuesto.
 - Cliente y proveedor pueden añadir, quitar, ordenar y modificar los hitos antes de contratar. Una contrapropuesta sustituye la versión pendiente y requiere la aceptación de la otra parte. Contratar exige confirmar expresamente la versión revisada.
 - Después de contratar, cualquiera de las partes puede proponer cambios sobre los hitos pendientes. Se conserva el total contratado: añadir o quitar hitos redistribuye el importe pendiente, sin cambiar el precio total. El cambio solo se aplica cuando la otra parte acepta esa versión.
@@ -34,6 +36,9 @@ Aplicar en orden, después de todas las migraciones anteriores del repositorio:
 1. `supabase/migrations/20261111235115_pagos_hitos_planes.sql`
 2. `supabase/migrations/20261111235133_hitos_conciliacion_financiera.sql`
 3. `supabase/migrations/20261114205032_hitos_destino_cobro_siguientes_fases.sql`
+4. `supabase/migrations/20261120215845_presupuesto_total_demanda_hitos.sql`
+
+La cuarta migración comprueba el reparto del presupuesto y las fechas de los hitos. Las propuestas, su aceptación y los cambios de plan se contrastan con la fecha final de la solicitud. Las demandas históricas conservan sus importes hasta que el cliente los edite.
 
 Las migraciones y el código forman una misma entrega. La nueva versión necesita las columnas y funciones de ambas migraciones. Conservar las funciones que despachan los contratos de pago único y el historial de pagos; no eliminar tablas para revertir una interfaz.
 
