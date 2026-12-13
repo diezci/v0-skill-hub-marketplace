@@ -130,6 +130,7 @@ function fixture(account = user) {
     "@/app/actions/solicitudes": { obtenerSolicitudEnviada: async () => recoveryError ? { error: recoveryError } : ({ data: null, reutilizado: false }), crearSolicitud: async (data) => { calls.writes.push(data); return publicationError ? { error: publicationError } : { data: {} } } },
     "next/navigation": { useRouter: () => ({ refresh: () => { calls.refreshes++ }, push: (href) => calls.pushes.push(href) }) },
     "@/components/select-categoria-jerarquico": controls(["SelectCategoriaJerarquico"]),
+    "@/components/selector-fecha-solicitud": controls(["SelectorFechaSolicitud"]),
     "@/components/rango-precio": controls(["RangoPrecio"]),
     "@/lib/precios": { PRECIO_MAX: 100000 },
     "@/lib/urgencias": { esFechaISOValida: () => true, fechaHoyEnEspana: () => "2026-10-12", OPCION_FECHA_EXACTA: "exacta", urgenciaParaFecha: () => "flexible", URGENCIAS: [] },

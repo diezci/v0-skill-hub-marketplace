@@ -21,6 +21,7 @@ import { uploadFile } from "@/lib/upload-helpers"
 import { crearSolicitud, obtenerSolicitudEnviada } from "@/app/actions/solicitudes"
 import { useRouter } from "next/navigation"
 import { SelectCategoriaJerarquico } from "@/components/select-categoria-jerarquico"
+import { SelectorFechaSolicitud } from "@/components/selector-fecha-solicitud"
 import { RangoPrecio } from "@/components/rango-precio"
 import { PRECIO_MAX } from "@/lib/precios"
 import {
@@ -316,6 +317,7 @@ const SolicitudServicioForm = ({ embedded = false, usuarioId }: Props) => {
   if (!borradorPreparado) return <p role="status" className="p-6 text-center text-muted-foreground">{t("Preparando el cuestionario…")}</p>
 
   const modalidad = form.watch("modalidadPago")
+  const etiquetaFecha = t(modalidad === "hitos" ? "Fecha final del trabajo" : "Fecha exacta")
   const totalHitos = presupuestoHitosEnCentimos(form.watch("presupuestoHitos"))
   const fechaFinal = form.watch("urgency") === OPCION_FECHA_EXACTA ? form.watch("neededDate") : null
 
@@ -440,12 +442,17 @@ const SolicitudServicioForm = ({ embedded = false, usuarioId }: Props) => {
                   name="neededDate"
                   render={({ field: dateField }) => (
                     <FormItem className="pt-2">
-                      <FormLabel>{t(modalidad === "hitos" ? "Fecha final del trabajo" : "Fecha exacta")}</FormLabel>
+                      <FormLabel>{etiquetaFecha}</FormLabel>
                       <FormControl>
-                        <Input type="date" min={fechaHoyEnEspana()} {...dateField} onChange={event => {
-                          dateField.onChange(event)
-                          if (form.formState.isSubmitted) void form.trigger("hitos")
-                        }} />
+                        <SelectorFechaSolicitud
+                          {...dateField}
+                          aria-label={etiquetaFecha}
+                          disabled={isSubmitting}
+                          onChange={fecha => {
+                            dateField.onChange(fecha)
+                            if (form.formState.isSubmitted) void form.trigger("hitos")
+                          }}
+                        />
                       </FormControl>
                       <FormMessage />
                     </FormItem>

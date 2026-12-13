@@ -879,6 +879,8 @@ export const EN_WORKFLOWS: Record<string, string> = {
   "No se pudo eliminar": "Could not delete",
   "Mes anterior": "Previous month",
   "Mes siguiente": "Next month",
+  "Mañana": "Tomorrow",
+  "Seleccionada": "Selected",
   "Editar evento": "Edit event",
   "Nuevo evento": "New event",
   "Reunión con cliente": "Meeting with client",
