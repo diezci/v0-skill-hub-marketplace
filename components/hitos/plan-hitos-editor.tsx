@@ -118,7 +118,7 @@ export function PlanHitosEditor({ value, onChange, totalCentimos, fechaFinal, su
     <section aria-labelledby={`${id}-reparto`} className="min-w-0 space-y-3 rounded-xl border bg-muted/25 p-3 sm:p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 id={`${id}-reparto`} className="flex items-center gap-2 text-sm font-semibold"><ChartNoAxesColumn className="size-4 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />{t("Reparto del presupuesto")}</h3>
-        {value.length > 0 && <Button type="button" variant="outline" size="sm" className="min-h-9" disabled={disabled || !puedeRepartir} onClick={repartirPorIgual}><Columns3 className="size-3.5" aria-hidden="true" />{t("Repartir por igual")}</Button>}
+        {value.length > 0 && <Button type="button" variant="outline" size="sm" className="min-h-9 hover:bg-muted hover:text-foreground" disabled={disabled || !puedeRepartir} onClick={repartirPorIgual}><Columns3 className="size-3.5" aria-hidden="true" />{t("Repartir por igual")}</Button>}
       </div>
       {total > 0 ? <>
         <dl className="grid grid-cols-2 gap-2 text-sm sm:grid-cols-3" aria-live="polite" aria-atomic="true">
@@ -205,7 +205,7 @@ export function PlanHitosEditor({ value, onChange, totalCentimos, fechaFinal, su
         </li>
       })}
     </ol>
-    <Button type="button" variant="outline" className="min-h-11 w-full border-dashed" disabled={disabled || value.length >= MAX_HITOS} onClick={() => onChange([...value, nuevoHito()])}><Plus className="mr-2 h-4 w-4" />{t("Añadir hito")}</Button>
+    <Button type="button" variant="outline" className="min-h-11 w-full border-dashed hover:bg-muted hover:text-foreground" disabled={disabled || value.length >= MAX_HITOS} onClick={() => onChange([...value, nuevoHito()])}><Plus className="mr-2 h-4 w-4" />{t("Añadir hito")}</Button>
     {!sugerencia && <p className="text-xs text-muted-foreground">{t("Los gastos de servicio se calculan para el contrato completo y se reparten entre los hitos.")}</p>}
     {error && <p role="alert" className="text-sm text-destructive">{t(error)}</p>}
   </div>
