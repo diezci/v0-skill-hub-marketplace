@@ -1,3 +1,7 @@
+import { validarEntornoPruebas } from "./scripts/entorno-pruebas.mjs"
+
+validarEntornoPruebas()
+
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   async redirects() {
