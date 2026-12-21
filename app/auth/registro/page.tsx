@@ -75,6 +75,7 @@ export default function RegistroPage() {
   // registro normal y después el perfil profesional. Se lee de la URL sin
   // useSearchParams para no forzar una frontera de Suspense en esta página.
   const [quiereSerProfesional, setQuiereSerProfesional] = useState(false)
+  const destinoAcceso = siguiente || (quiereSerProfesional ? "/mi-perfil?completar=profesional" : undefined)
   useEffect(() => {
     const parametros = new URLSearchParams(window.location.search)
     setQuiereSerProfesional(parametros.get("siguiente") === "profesional")
@@ -146,7 +147,7 @@ export default function RegistroPage() {
         documentoPersonal: tipoEntidad === "empresa" ? documentoPersonal : undefined,
         cargoEmpresa: tipoEntidad === "empresa" ? cargoEmpresa || undefined : undefined,
         nombreEmpresa: tipoEntidad === "empresa" ? nombreEmpresa : undefined,
-        next: siguiente || (quiereSerProfesional ? "/mi-perfil?completar=profesional" : undefined),
+        next: destinoAcceso,
         telefono,
         ubicacion,
         aceptaTerminos,
@@ -435,7 +436,7 @@ export default function RegistroPage() {
 
               <div className="mt-4 text-center text-sm">
                 {t("¿Ya tienes cuenta?")}{" "}
-                <Link href={siguiente ? `/auth/login?next=${encodeURIComponent(siguiente)}` : "/auth/login"} className="underline underline-offset-4 hover:text-primary">
+                <Link href={destinoAcceso ? `/auth/login?next=${encodeURIComponent(destinoAcceso)}` : "/auth/login"} className="underline underline-offset-4 hover:text-primary">
                   {t("Inicia sesión")}
                 </Link>
               </div>

@@ -53,4 +53,60 @@ await test('Known provider fee remains available independently of an unknown set
  const tree=await renderFactura({rol:'proveedor',escrow:{comision_proveedor:5,pago_neto_proveedor:null}});importes(bloques(tree)[0],4.13,.87,5);assert.match(texto(tree),/Neto a percibir por el profesionalNo consta/)
 })
 await test('Unauthorized/missing data never renders financial or fiscal information',async()=>{await assert.rejects(()=>renderFactura({datos:null}),/NOT_FOUND/)})
+const contracargo = {
+  escrow: { id: 'pago-136', fecha_liberacion: '2026-10-10T12:00:00Z' },
+  ajustesContracargo: async (_db, ids) => {
+    assert.deepEqual([...ids], ['pago-136'])
+    return new Map([['pago-136', { revertido: true }]])
+  },
+}
+await test('A chargeback keeps the original provider settlement and records its reversal separately', async () => {
+  for (const rol of ['proveedor', 'admin']) {
+    const tree = await renderFactura({ ...contracargo, rol, vista: 'proveedor' })
+    const text = texto(tree)
+    assert.match(text, /Pago devuelto por contracargo bancario/)
+    assert.match(text, /Neto transferido originalmente95,00/)
+    assert.match(text, /Reversión de la transferencia−95,00/)
+    assert.match(text, /Neto tras el contracargo0,00/)
+    assert.match(text, /Transferencia original del 10\/10\/2026/)
+    assert.doesNotMatch(text, /110,00|Neto a percibir|Pago liberado al profesional|Gastos Diime del cliente/)
+    importes(bloques(tree)[0], 4.13, .87, 5)
+  }
+})
+await test('The client sees the full bank return without another refund or provider details', async () => {
+  const tree = await renderFactura({ ...contracargo, vista: 'proveedor' })
+  const text = texto(tree)
+  assert.match(text, /Pago original del cliente110,00/)
+  assert.match(text, /Importe devuelto por el banco−110,00/)
+  assert.match(text, /Coste final tras la resolución0,00/)
+  assert.doesNotMatch(text, /95,00|Reversión de la transferencia|Reembolso registrado|Gastos Diime del proveedor/)
+  importes(bloques(tree)[0], 8.26, 1.74, 10)
+})
+await test('A bank return before release is counted once, with no transfer reversal', async () => {
+  const tree = await renderFactura({
+    rol: 'admin',
+    escrow: { estado: 'reembolsado', monto_reembolsado: 110, comision_cliente_retenida: 0,
+      monto_bruto_proveedor: 0, pago_neto_proveedor: 0, comision_proveedor: 0 },
+    ajustesContracargo: async () => new Map([['pago', { revertido: false }]]),
+  })
+  const text = texto(tree)
+  assert.equal(text.match(/−110,00/g)?.length, 1)
+  assert.match(text, /Coste final tras la resolución0,00/)
+  assert.match(text, /Neto tras el contracargo0,00/)
+  assert.doesNotMatch(text, /Reversión de la transferencia|Reembolso íntegro|Reembolsado al cliente/)
+})
+await test('English chargeback labels distinguish the original payment and transfer reversal', async () => {
+  const text = texto(await renderFactura({ ...contracargo, rol: 'admin', idioma: 'en' }))
+  assert.match(text, /Original client payment€110\.00/)
+  assert.match(text, /Amount returned by the bank−€110\.00/)
+  assert.match(text, /Original net transfer€95\.00/)
+  assert.match(text, /Transfer reversal−€95\.00/)
+  assert.match(text, /Net amount after the chargeback€0\.00/)
+  assert.doesNotMatch(text, /contracargo|Reversión|originalmente/)
+})
+await test('An unavailable adjustment offers retry instead of certifying the original net', async () => {
+  const tree = await renderFactura({ rol: 'proveedor', ajustesContracargo: async () => { throw Error('unavailable') } })
+  assert.match(texto(tree), /No se pudo cargar el justificante\.Reintentar/)
+  assert.doesNotMatch(texto(tree), /95,00|Neto/)
+})
 console.log(`${count} receipt/VAT scenarios passed using real async server components; no database or payment writes.`)

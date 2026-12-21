@@ -44,6 +44,98 @@ test('password login after a resent confirmation resumes saved intent without tr
   }
 })
 
+function authPage(page, search, dependencies = {}, initialInputs = {}) {
+  const state = []
+  const paths = []
+  const effects = []
+  let cursor = 0
+  let mounted = false
+  const jsx = (type, props) => ({ type, props })
+  const deps = {
+    react: {
+      useEffect(effect) {
+        if (!mounted) effects.push(effect)
+      },
+      useRef(initial) {
+        const i = cursor++
+        return state[i] ??= { current: initial }
+      },
+      useState(initial) {
+        const i = cursor++
+        if (!(i in state)) state[i] = initial
+        return [state[i], value => { state[i] = value }]
+      },
+    },
+    'react/jsx-runtime': { jsx, jsxs: jsx },
+    'next/navigation': { useRouter: () => ({ push: value => paths.push(value), refresh() {} }) },
+    '@/components/idioma-provider': { useT: () => value => value },
+    '@/lib/auth-redirect': helper,
+    '@/lib/producto': transpilar('lib/producto.ts'),
+    ...dependencies,
+  }
+  const ui = new Set(['next/link', 'lucide-react', '@/components/botones-oauth'])
+  const exports = {}
+  const source = readFileSync(new URL(`../app/auth/${page}/page.tsx`, import.meta.url), 'utf8')
+  const js = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX } }).outputText
+  new Function('require', 'exports', 'window', js)(name => {
+    if (deps[name]) return deps[name]
+    if (ui.has(name) || name.startsWith('@/components/ui/')) return new Proxy({}, { get: (_, key) => String(key) })
+    throw new Error(`Unexpected ${page} dependency ${name}`)
+  }, exports, { location: { search } })
+  function walk(node) {
+    if (Array.isArray(node)) return node.flatMap(walk)
+    if (!node?.props) return []
+    return [node, ...walk(node.props.children)]
+  }
+  function render() {
+    cursor = 0
+    return walk(exports.default())
+  }
+  const initialTree = render()
+  for (const { props } of initialTree) {
+    if (props.ref && props.id) props.ref.current = { value: initialInputs[props.id] ?? '' }
+  }
+  mounted = true
+  for (const effect of effects) effect()
+  return { paths, render, initialTree }
+}
+
+test('existing accounts keep the registration destination when switching to login', () => {
+  for (const [search, expected] of [
+    ['', '/auth/login'],
+    ['?siguiente=profesional', '/auth/login?next=%2Fmi-perfil%3Fcompletar%3Dprofesional'],
+    ['?next=%2Fmis-solicitudes', '/auth/login?next=%2Fmis-solicitudes'],
+    ['?siguiente=profesional&next=%2Fmis-ofertas', '/auth/login?next=%2Fmis-ofertas'],
+    ['?siguiente=profesional&next=https%3A%2F%2Fexample.test', '/auth/login?next=%2Fmi-perfil%3Fcompletar%3Dprofesional'],
+    ['?next=https%3A%2F%2Fexample.test', '/auth/login'],
+  ]) {
+    const { render } = authPage('registro', search)
+    const link = render().find(node => node.props.href?.startsWith('/auth/login'))
+    assert.equal(link?.props.href, expected, search)
+  }
+})
+
+test('login preserves entries made before hydration and waits for the submit handler', async () => {
+  const credentials = { email: 'early@example.test', password: 'synthetic-password' }
+  const attempts = []
+  const { initialTree, render, paths } = authPage('login', '?next=%2Fmis-ofertas', {
+    '@/lib/supabase/client': { createClient: () => ({ auth: { signInWithPassword: async input => {
+      attempts.push(input)
+      return { data: { user: {} }, error: null }
+    } } }) },
+  }, credentials)
+  const submit = tree => tree.find(node => node.props.type === 'submit')
+  assert.equal(submit(initialTree).props.disabled, true)
+  const tree = render()
+  assert.equal(submit(tree).props.disabled, false)
+  for (const [field, value] of Object.entries(credentials)) {
+    assert.equal(tree.find(node => node.props.id === field).props.value, value)
+  }
+  await tree.find(node => node.type === 'form').props.onSubmit({ preventDefault() {} })
+  assert.deepEqual(attempts, [credentials])
+  assert.deepEqual(paths, ['/mis-ofertas'])
+})
+
 test('actual login ignores old registration metadata unless this is the confirmation continuation', async () => {
   for (const [search, saved, expected] of [
     ['', '/mi-perfil?completar=profesional', '/'],
@@ -53,32 +145,13 @@ test('actual login ignores old registration metadata unless this is the confirma
     ['?confirmacion=1', '//evil.example', '/'],
     ['?confirmacion=1&next=%2Fmis-ofertas', '/mi-perfil?completar=profesional', '/mis-ofertas'],
   ]) {
-    const state = [], paths = []
-    let cursor = 0
-    const jsx = (type, props) => ({ type, props })
-    const deps = {
-      react: { useEffect() {}, useState(initial) { const i = cursor++; if (!(i in state)) state[i] = initial; return [state[i], value => { state[i] = value }] } },
-      'react/jsx-runtime': { jsx, jsxs: jsx },
-      'next/navigation': { useRouter: () => ({ push: value => paths.push(value), refresh() {} }) },
-      '@/components/idioma-provider': { useT: () => value => value },
-      '@/lib/auth-redirect': helper,
+    const { paths, render } = authPage('login', search, {
       '@/lib/supabase/client': { createClient: () => ({ auth: { signInWithPassword: async input => {
         assert.equal(input.email, 'synthetic@example.com')
         assert.equal(input.password, 'synthetic-password')
         return { data: { user: { user_metadata: { registro_next: saved } } }, error: null }
       } } }) },
-    }
-    const ui = new Set(['@/components/ui/button', '@/components/ui/card', '@/components/ui/input', '@/components/ui/password-input', '@/components/ui/label', '@/components/ui/separator', 'next/link', 'lucide-react', '@/components/botones-oauth'])
-    const exports = {}
-    const source = readFileSync(new URL('../app/auth/login/page.tsx', import.meta.url), 'utf8')
-    const js = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX } }).outputText
-    new Function('require', 'exports', 'window', js)(name => {
-      if (deps[name]) return deps[name]
-      if (ui.has(name)) return new Proxy({}, { get: (_, key) => String(key) })
-      throw new Error(`Unexpected login dependency ${name}`)
-    }, exports, { location: { search } })
-    const walk = node => !node ? [] : Array.isArray(node) ? node.flatMap(walk) : typeof node === 'object' ? [node, ...walk(node.props?.children)] : []
-    const render = () => { cursor = 0; return walk(exports.default()) }
+    })
     let tree = render()
     tree.find(node => node.props?.id === 'email').props.onChange({ target: { value: 'synthetic@example.com' } })
     tree.find(node => node.props?.id === 'password').props.onChange({ target: { value: 'synthetic-password' } })
@@ -88,9 +161,16 @@ test('actual login ignores old registration metadata unless this is the confirma
   }
 })
 
-function registration() {
+function registration(session = null) {
   const calls = []
-  const client = { auth: { signUp: async (input) => { calls.push(input); return { data: { user: { id: 'synthetic-user' }, session: null }, error: null } } } }
+  const client = {
+    auth: {
+      async signUp(input) {
+        calls.push(input)
+        return { data: { user: { id: 'synthetic-user' }, session }, error: null }
+      },
+    },
+  }
   const api = transpilar('app/actions/auth.ts', {
     '@/lib/producto': transpilar('lib/producto.ts'),
     '@/lib/auth-redirect': helper,
@@ -98,9 +178,35 @@ function registration() {
     '@/lib/supabase/server': { createClient: async () => client },
     'next/headers': {}, 'next/navigation': {},
   })
-  return { api, calls }
+  return { api, calls, client }
 }
 const personal = { email: 'ficticio@example.com', password: 'not-a-real-password', nombre: 'Prueba', apellido: 'Local', tipoEntidad: 'particular', documento: 'ficticio', aceptaTerminos: true, confirmaMayoriaEdad: true }
+
+test('auto-confirmed signup only inserts a missing profile and keeps the trigger-created row', async () => {
+  const { api, client } = registration({ user: { id: 'synthetic-user' } })
+  const writes = []
+  client.from = table => ({
+    async upsert(row, options) {
+      writes.push({ table, row, options })
+      return { error: null }
+    },
+  })
+  const result = await api.registrarUsuario(personal)
+  assert.equal(result.data?.success, true)
+  assert.equal(writes.length, 1)
+  assert.equal(writes[0].table, 'profiles')
+  assert.equal(writes[0].row.id, 'synthetic-user')
+  assert.equal(writes[0].row.documento, personal.documento)
+  assert.deepEqual(writes[0].options, { onConflict: 'id', ignoreDuplicates: true })
+})
+
+test('auto-confirmed signup still reports a failed profile insert', async () => {
+  const { api, client } = registration({ user: { id: 'synthetic-user' } })
+  const error = { code: '42501', message: 'permission denied for table profiles' }
+  client.from = () => ({ upsert: async () => ({ error }) })
+  const result = await api.registrarUsuario(personal)
+  assert.equal(result.error, error.message)
+})
 
 test('email confirmation callback preserves the individual invitation without adding company credentials', async () => {
   const { api, calls } = registration()

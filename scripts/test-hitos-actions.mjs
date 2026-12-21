@@ -219,3 +219,19 @@ test('closing a processing or paid checkout cannot erase its financial obligatio
     assert.equal(f.closed.length, 0)
   }
 })
+
+test('delivery and change requests accept exactly 4,000 characters and reject longer messages before RPC', async () => {
+  const f = fixture()
+  for (const [name, submit] of [
+    ['entregar_hito', mensaje => f.actions.entregarHito(ids.trabajo, ids.hito, { mensaje, archivos: [] })],
+    ['rechazar_entrega_hito', mensaje => f.actions.solicitarCambiosHito(ids.trabajo, ids.hito, mensaje)],
+  ]) {
+    const before = f.calls.length
+    const max = 'x'.repeat(4000)
+    assert.match((await submit(max + 'x')).error, /4\.000 caracteres/)
+    assert.equal(f.calls.length, before)
+    assert.equal((await submit(max)).error, undefined)
+    assert.equal(f.calls.at(-1).name, name)
+    assert.equal(f.calls.at(-1).args.p_mensaje, max)
+  }
+})

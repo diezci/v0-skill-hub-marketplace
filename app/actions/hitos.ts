@@ -10,7 +10,7 @@ import { validarActorTrabajoEmpresa } from "@/lib/empresas/identidad"
 import { conciliarSesionPagada, liquidarPagoReclamado } from "@/lib/flujo-pagos"
 import { validarAdjuntosEntrega } from "@/lib/entregas"
 import { errorContenidoProhibido } from "@/lib/moderacion"
-import { validarPlanHitos, type HitoBorrador, type ModalidadPago } from "@/lib/hitos"
+import { MAX_MENSAJE_HITO, validarPlanHitos, type HitoBorrador, type ModalidadPago } from "@/lib/hitos"
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
@@ -100,14 +100,14 @@ export async function responderPlanHitos(trabajoId: string, version: number, ace
 }
 
 export async function entregarHito(trabajoId: string, hitoId: string, entrega: { mensaje: string; archivos: string[] }) {
-  if (!uuid.test(trabajoId) || !uuid.test(hitoId) || typeof entrega?.mensaje !== "string" || !entrega.mensaje.trim() || entrega.mensaje.length > 5000) return { error: "Describe qué has entregado para certificar este hito (hasta 5.000 caracteres)." }
+  if (!uuid.test(trabajoId) || !uuid.test(hitoId) || typeof entrega?.mensaje !== "string" || !entrega.mensaje.trim() || entrega.mensaje.length > MAX_MENSAJE_HITO) return { error: "Describe qué has entregado para certificar este hito (hasta 4.000 caracteres)." }
   const adjuntos = validarAdjuntosEntrega(entrega.archivos)
   if (adjuntos.error) return { error: adjuntos.error }
   return rpcPlan("entregar_hito", { p_trabajo: trabajoId, p_hito: hitoId, p_mensaje: entrega.mensaje.trim(), p_archivos: adjuntos.archivos }, trabajoId)
 }
 
 export async function solicitarCambiosHito(trabajoId: string, hitoId: string, motivo: string, archivos: string[] = []) {
-  if (!uuid.test(trabajoId) || !uuid.test(hitoId) || typeof motivo !== "string" || !motivo.trim() || motivo.length > 5000) return { error: "Explica los cambios necesarios (hasta 5.000 caracteres)." }
+  if (!uuid.test(trabajoId) || !uuid.test(hitoId) || typeof motivo !== "string" || !motivo.trim() || motivo.length > MAX_MENSAJE_HITO) return { error: "Explica los cambios necesarios (hasta 4.000 caracteres)." }
   const adjuntos = validarAdjuntosEntrega(archivos)
   if (adjuntos.error) return { error: adjuntos.error }
   return rpcPlan("rechazar_entrega_hito", { p_trabajo: trabajoId, p_hito: hitoId, p_mensaje: motivo.trim(), p_archivos: adjuntos.archivos }, trabajoId)

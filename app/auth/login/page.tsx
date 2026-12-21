@@ -13,13 +13,16 @@ import { Label } from "@/components/ui/label"
 import { Separator } from "@/components/ui/separator"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { Mail, Lock, AlertCircle } from "lucide-react"
 import { destinoAuthSeguro, destinoTrasConfirmacion } from "@/lib/auth-redirect"
 import { BotonesOAuth } from "@/components/botones-oauth"
 
 export default function LoginPage() {
   const t = useT()
+  const emailInput = useRef<HTMLInputElement>(null)
+  const passwordInput = useRef<HTMLInputElement>(null)
+  const [formularioListo, setFormularioListo] = useState(false)
   const [email, setEmail] = useState("")
   const [password, setPassword] = useState("")
   const [error, setError] = useState<string | null>(null)
@@ -34,6 +37,10 @@ export default function LoginPage() {
   const [siguiente, setSiguiente] = useState("")
   const [oauthCancelado, setOauthCancelado] = useState(false)
   useEffect(() => {
+    // Los campos pueden estar escritos o autocompletados antes de que arranque React.
+    setEmail(emailInput.current?.value ?? "")
+    setPassword(passwordInput.current?.value ?? "")
+    setFormularioListo(true)
     const params = new URLSearchParams(window.location.search)
     setSiguiente(destinoAuthSeguro(params.get("next"), ""))
     setDesdeConfirmacion(params.get("confirmacion") === "1")
@@ -157,8 +164,10 @@ export default function LoginPage() {
                 <div className="relative">
                   <Mail className="absolute left-3 top-3 h-4 w-4 text-muted-foreground" />
                   <Input
+                    ref={emailInput}
                     id="email"
                     type="email"
+                    autoComplete="username"
                     placeholder={t("tu@email.com")}
                     className={`pl-10 ${emailError ? "border-red-500" : ""}`}
                     value={email}
@@ -193,6 +202,7 @@ export default function LoginPage() {
                 <div className="relative">
                   <Lock className="absolute left-3 top-3 h-4 w-4 text-muted-foreground" />
                   <PasswordInput
+                    ref={passwordInput}
                     id="password"
                     autoComplete="current-password"
                     className={`pl-10 ${passwordError ? "border-red-500" : ""}`}
@@ -228,7 +238,7 @@ export default function LoginPage() {
                 </div>
               )}
 
-              <Button type="submit" className="w-full h-11" disabled={isLoading || reenviando}>
+              <Button type="submit" className="w-full h-11" disabled={!formularioListo || isLoading || reenviando}>
                 {isLoading ? t("Iniciando sesión...") : t("Iniciar Sesión")}
               </Button>
             </form>

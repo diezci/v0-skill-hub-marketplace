@@ -127,6 +127,29 @@ export async function obtenerMisTrabajos() {
       .order("created_at", { ascending: false })
     if (escrowError) errorCobros = true
 
+    return { trabajo, cliente, profesional, pagos: escrows || [] }
+  }
+  // Acotar la concurrencia evita agotar conexiones en historiales largos.
+  const lecturas = []
+  for (let inicio = 0; inicio < data.length; inicio += 8) {
+    lecturas.push(...await Promise.all(data.slice(inicio, inicio + 8).map(cargarTrabajo)))
+  }
+
+  // Los pagos originales permanecen en el historial incluso cuando el banco
+  // ha recuperado una transferencia. Consultar las reversiones por lote.
+  const ids = lecturas.flatMap(({ trabajo, pagos }) =>
+    trabajo.profesional_id === user.id && trabajo.cliente_id !== user.id
+      ? pagos.filter(p => p.estado === "completado" || p.estado === "liberado").map(p => p.id)
+      : [],
+  )
+  const { ajustesContracargo } = await import("@/lib/ajustes-contracargo")
+  const ajustes = await ajustesContracargo(supabase, ids).catch(() => null)
+  if (!ajustes || errorCobros) return { error: await textoServidor("No se pudieron cargar tus trabajos. Inténtalo de nuevo.") }
+
+  const dataWithProfiles = lecturas.map(({ trabajo, cliente, profesional, pagos }) => {
+    const escrows = pagos.map(p => ajustes.get(p.id)?.revertido
+      ? { ...p, transferencia_revertida: true, pago_neto_proveedor: 0 }
+      : p)
     // Puede haber varios intentos de Checkout cerrados para un mismo
     // trabajo. Se usa la transacción que llegó a mover dinero, no un intento
     // cancelado ni una consulta `.single()` que falle con varias filas.
@@ -140,12 +163,12 @@ export async function obtenerMisTrabajos() {
       "disputa",
     ])
     const escrow =
-      (escrows || []).find((fila: any) => fila.fecha_retencion || estadosEconomicos.has(fila.estado)) ??
-      (escrows || []).find((fila: any) => fila.estado === "pendiente") ??
+      escrows.find((fila: any) => fila.fecha_retencion || estadosEconomicos.has(fila.estado)) ??
+      escrows.find((fila: any) => fila.estado === "pendiente") ??
       null
 
     const mostrarCobrosHitos = trabajo.modalidad_pago === "hitos" && trabajo.profesional_id === user.id && trabajo.cliente_id !== user.id
-    const cobrosHitos = mostrarCobrosHitos ? resumirCobrosHitos(escrows || []) : null
+    const cobrosHitos = mostrarCobrosHitos ? resumirCobrosHitos(escrows) : null
     if (mostrarCobrosHitos && !cobrosHitos) errorCobros = true
 
     const { notas_privadas_proveedor: _notasPrivadas, entregas, ...trabajoCompartido } = trabajo
@@ -168,12 +191,7 @@ export async function obtenerMisTrabajos() {
       transaccion_escrow: recortarEscrowSegunRol(escrow, trabajo.cliente_id === user.id),
       ...(cobrosHitos ? { cobros_hitos_proveedor: cobrosHitos } : {}),
     }
-  }
-  // Acotar la concurrencia evita agotar conexiones en historiales largos.
-  const dataWithProfiles = []
-  for (let inicio = 0; inicio < data.length; inicio += 8) {
-    dataWithProfiles.push(...await Promise.all(data.slice(inicio, inicio + 8).map(cargarTrabajo)))
-  }
+  })
 
   if (errorCobros) return { error: await textoServidor("No se pudieron cargar tus trabajos. Inténtalo de nuevo.") }
   return { data: dataWithProfiles }
@@ -207,6 +225,7 @@ function recortarEscrowSegunRol(escrow: any, esElCliente: boolean) {
     ? { ...comunes, monto: escrow.monto, comision_cliente: escrow.comision_cliente }
     : {
         ...comunes,
+        ...(escrow.transferencia_revertida ? { transferencia_revertida: true } : {}),
         comision_proveedor: escrow.comision_proveedor,
         pago_neto_proveedor: escrow.pago_neto_proveedor,
       }
@@ -231,26 +250,13 @@ async function postMensajeTrabajo(supabase: any, userId: string, trabajo: any, c
   // create a personal conversation between an operator and the other party.
   if (trabajo.empresa_cliente_id || trabajo.empresa_proveedora_id) return
   const otroId = trabajo.cliente_id === userId ? trabajo.profesional_id : trabajo.cliente_id
-  if (!otroId) return
+  if (!otroId || !trabajo.id) return
 
-  let { data: conv } = await supabase
-    .from("conversaciones")
-    .select("id")
-    .or(
-      `and(participante_1.eq.${userId},participante_2.eq.${otroId}),and(participante_1.eq.${otroId},participante_2.eq.${userId})`,
-    )
-    .limit(1)
-    .maybeSingle()
-
-  if (!conv) {
-    const { data: nueva } = await supabase
-      .from("conversaciones")
-      .insert({ participante_1: userId, participante_2: otroId, trabajo_id: trabajo.id })
-      .select("id")
-      .single()
-    conv = nueva
-  }
-  if (!conv) return
+  // El chat de la demanda y el de cada contrato son independientes. Usar la
+  // misma apertura que Mensajes resuelve también dos aperturas simultáneas.
+  const { crearConversacion } = await import("./messages")
+  const { data: conv } = await crearConversacion({ otroUsuarioId: otroId, trabajoId: trabajo.id })
+  if (!conv?.id || conv.trabajo_id !== trabajo.id) return
 
   // `leido: true` a propósito. Estos mensajes los escribe el sistema, no una
   // persona, y cada uno ya viene acompañado de su notificación, que es la que
@@ -258,12 +264,13 @@ async function postMensajeTrabajo(supabase: any, userId: string, trabajo: any, c
   // además contaran como mensaje sin leer, el aviso de una cancelación
   // aparecería en Mensajes —donde no se puede aceptar ni rechazar— en vez de
   // en la sección que la resuelve. Se siguen viendo en el chat como registro.
-  await supabase.from("mensajes").insert({
+  const { error } = await supabase.from("mensajes").insert({
     conversacion_id: conv.id,
     remitente_id: userId,
     contenido,
     leido: true,
   })
+  if (error) return
   await supabase
     .from("conversaciones")
     .update({ ultimo_mensaje: contenido, fecha_ultimo_mensaje: new Date().toISOString() })

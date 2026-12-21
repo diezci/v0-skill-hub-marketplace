@@ -1,4 +1,6 @@
 import { getT } from "@/lib/i18n-servidor"
+import { ajustesContracargo } from "@/lib/ajustes-contracargo"
+import { createClient } from "@/lib/supabase/server"
 import { notFound } from "next/navigation"
 import Link from "next/link"
 import { BotonImprimir } from "@/components/boton-imprimir"
@@ -139,7 +141,7 @@ export default async function FacturaPage({
   const consulta = await searchParams
   const datos = await obtenerDatosContratacion(id)
   if (!datos) notFound()
-  if (datos === "no_disponible") {
+  function noDisponible() {
     const vista = Array.isArray(consulta.vista) ? consulta.vista[0] : consulta.vista
     return (
       <main className="container mx-auto max-w-3xl px-4 pb-16 pt-24">
@@ -151,6 +153,7 @@ export default async function FacturaPage({
       </main>
     )
   }
+  if (datos === "no_disponible") return noDisponible()
 
   const {
     trabajo,
@@ -224,6 +227,16 @@ export default async function FacturaPage({
   const pagoNeto = liquidacionOfertaValida ? pagoNetoProveedorOferta : liquidacionProveedorActual.pagoNeto
   const reembolsoCliente = Number(escrow?.monto_reembolsado ?? 0)
   const liquidacionCerrada = escrow?.liquidacion_estado === "completada" || ["completado", "reembolsado", "liberado"].includes(escrow?.estado)
+  let contracargo: { revertido: boolean } | undefined
+  if (liquidacionCerrada && escrow?.id) {
+    const db = await createClient()
+    if (!db) return noDisponible()
+    try {
+      contracargo = (await ajustesContracargo(db, [escrow.id])).get(escrow.id)
+    } catch {
+      return noDisponible()
+    }
+  }
   const liquidacionEnCurso = escrow?.estado === "liquidando" || escrow?.liquidacion_estado === "procesando"
   const brutoProveedor = liquidacionEnCurso
     ? importeRegistrado(escrow?.monto_bruto_proveedor)
@@ -239,6 +252,10 @@ export default async function FacturaPage({
   // la tarifa vigente ni se deduce una comisión a partir del saldo restante.
   const hayReembolsoLiquidado = liquidacionCerrada && reembolsoCliente > 0
   const totalClienteOriginal = escrow ? importeRegistrado(escrow.monto) : totalCliente
+  // Antes de la transferencia, la misma devolución bancaria ya figura en
+  // monto_reembolsado. Después, se conserva íntegra la liquidación original.
+  const importeDevuelto = contracargo ? totalClienteOriginal : reembolsoCliente
+  const cobroHistorico = hayReembolsoLiquidado || !!contracargo
   const comisionClienteOriginal = escrow ? importeRegistrado(escrow.comision_cliente) : comisionCliente
   const reembolsoIntegro = hayReembolsoLiquidado && totalClienteOriginal !== null &&
     Math.round(reembolsoCliente * 100) === Math.round(totalClienteOriginal * 100)
@@ -293,7 +310,7 @@ export default async function FacturaPage({
             )}
             <p className="text-sm font-medium mt-1">
               {t("Estado del pago:")}{" "}
-              {escrow?.estado ? t(ETIQUETA_ESTADO_PAGO[escrow.estado] || escrow.estado) : t("Pendiente de pago")}
+              {contracargo ? t("Pago devuelto por contracargo bancario") : escrow?.estado ? t(ETIQUETA_ESTADO_PAGO[escrow.estado] || escrow.estado) : t("Pendiente de pago")}
             </p>
           </div>
           <div className="text-right">
@@ -416,26 +433,26 @@ export default async function FacturaPage({
               <>
                 <div className="grid grid-cols-[1fr_auto] gap-4 px-4 py-2.5">
                   <span>
-                    {hayReembolsoLiquidado ? t("Gastos de servicio Diime cobrados al pagar (IVA del") : t("Gastos de servicio Diime (IVA del")}{" "}{PLATFORM_CONFIG.ivaDiimePorcentaje} {" "}{t("% incluido)")}{!escrow && (
+                    {cobroHistorico ? t("Gastos de servicio Diime cobrados al pagar (IVA del") : t("Gastos de servicio Diime (IVA del")}{" "}{PLATFORM_CONFIG.ivaDiimePorcentaje} {" "}{t("% incluido)")}{!escrow && (
                       <> ({PLATFORM_CONFIG.comisionClientePorcentaje}{t("%, mín.")}{" "}{formatearEuros(PLATFORM_CONFIG.comision_minima, idioma)})</>
                     )}
                   </span>
                   <span className="font-medium">{comisionClienteOriginal !== null ? formatearEuros(comisionClienteOriginal, idioma) : t("Desglose original no disponible")}</span>
                 </div>
-                {comisionClienteOriginal !== null && <DetalleIvaDiime importe={comisionClienteOriginal} titulo={hayReembolsoLiquidado ? t("Gastos Diime del cliente cobrados al pagar") : t("Gastos Diime del cliente")} previsto={!contratado} />}
+                {comisionClienteOriginal !== null && <DetalleIvaDiime importe={comisionClienteOriginal} titulo={cobroHistorico ? t("Gastos Diime del cliente cobrados al pagar") : t("Gastos Diime del cliente")} previsto={!contratado} />}
                 <div className="grid grid-cols-[1fr_auto] gap-4 px-4 py-3 bg-muted/40">
                   <span className="font-semibold">
-                    {contratado ? t("Total pagado por el cliente") : t("Total pendiente de pago por el cliente")}
+                    {contracargo ? t("Pago original del cliente") : contratado ? t("Total pagado por el cliente") : t("Total pendiente de pago por el cliente")}
                   </span>
                   <span className="font-bold text-lg">{totalClienteOriginal !== null ? formatearEuros(totalClienteOriginal, idioma) : t("No consta")}</span>
                 </div>
-                {reembolsoCliente > 0 && (
+                {(contracargo || reembolsoCliente > 0) && (
                   <>
                     <div className="diime-reembolso grid grid-cols-[1fr_auto] gap-4 px-4 py-2.5 text-blue-700 dark:text-blue-300">
-                      <span>{reembolsoPendiente ? t("Reembolso previsto") : reembolsoIntegro ? t("Reembolso íntegro del pago") : t("Reembolso registrado")}</span>
-                      <span className="font-medium">−{formatearEuros(reembolsoCliente, idioma)}</span>
+                      <span>{contracargo ? t("Importe devuelto por el banco") : reembolsoPendiente ? t("Reembolso previsto") : reembolsoIntegro ? t("Reembolso íntegro del pago") : t("Reembolso registrado")}</span>
+                      <span className="font-medium">{importeDevuelto !== null ? `−${formatearEuros(importeDevuelto, idioma)}` : t("No consta")}</span>
                     </div>
-                    {hayReembolsoLiquidado && (
+                    {hayReembolsoLiquidado && !contracargo && (
                       <>
                         <div className="grid grid-cols-[1fr_auto] gap-4 px-4 py-2.5">
                           <span>{t("Gastos de servicio Diime retenidos tras el reembolso")}</span>
@@ -446,7 +463,7 @@ export default async function FacturaPage({
                     )}
                     <div className="grid grid-cols-[1fr_auto] gap-4 px-4 py-2.5">
                       <span className="font-semibold">{reembolsoPendiente ? t("Coste previsto tras la liquidación") : t("Coste final tras la resolución")}</span>
-                      <span className="font-semibold">{totalClienteOriginal !== null ? formatearEuros(totalClienteOriginal - reembolsoCliente, idioma) : t("No consta")}</span>
+                      <span className="font-semibold">{totalClienteOriginal !== null && importeDevuelto !== null ? formatearEuros(totalClienteOriginal - importeDevuelto, idioma) : t("No consta")}</span>
                     </div>
                   </>
                 )}
@@ -460,7 +477,7 @@ export default async function FacturaPage({
         {/* Liquidación del profesional: solo la ve el profesional (y un admin). */}
         {mostrarProveedor && (
           <section className="text-sm">
-            <h2 className="font-semibold text-base mb-3">{t("Liquidación del profesional")}</h2>
+            <h2 className="font-semibold text-base mb-3">{contracargo?.revertido ? t("Liquidación original del profesional") : t("Liquidación del profesional")}</h2>
             <div className="rounded-lg border divide-y">
               <div className="flex justify-between px-4 py-2.5">
                 <span>{liquidacionEnCurso ? t("Importe bruto previsto en la liquidación") : reembolsoCliente > 0 ? t("Importe bruto adjudicado tras la resolución") : t("Precio del servicio")}</span>
@@ -479,19 +496,31 @@ export default async function FacturaPage({
               {comisionProveedorReal !== null && <DetalleIvaDiime importe={comisionProveedorReal} titulo={t("Gastos Diime del proveedor")} previsto={!contratado} liquidacionPendiente={liquidacionEnCurso} />}
               <div className="flex justify-between px-4 py-3 bg-muted/40">
                 <span className="font-semibold">
-                  {contratado ? t("Neto a percibir por el profesional") : t("Neto previsto para el profesional")}
+                  {contracargo?.revertido ? t("Neto transferido originalmente") : contracargo ? t("Neto tras el contracargo") : contratado ? t("Neto a percibir por el profesional") : t("Neto previsto para el profesional")}
                 </span>
                 <span className="font-bold">{pagoNetoReal !== null ? formatearEuros(pagoNetoReal, idioma) : t("No consta")}</span>
               </div>
+              {contracargo?.revertido && (
+                <>
+                  <div className="diime-reembolso flex justify-between gap-4 px-4 py-2.5 text-blue-700 dark:text-blue-300">
+                    <span>{t("Reversión de la transferencia")}</span>
+                    <span className="font-medium">{pagoNetoReal !== null ? `−${formatearEuros(pagoNetoReal, idioma)}` : t("No consta")}</span>
+                  </div>
+                  <div className="flex justify-between gap-4 px-4 py-3 font-semibold">
+                    <span>{t("Neto tras el contracargo")}</span>
+                    <span>{pagoNetoReal !== null ? formatearEuros(0, idioma) : t("No consta")}</span>
+                  </div>
+                </>
+              )}
             </div>
             {escrow?.fecha_liberacion && (
               <p className="text-xs text-muted-foreground mt-2">
-                {t("Pago liberado al profesional el")}{" "}{formatearFechaLarga(escrow.fecha_liberacion, idioma)}.
+                {contracargo?.revertido ? t("Transferencia original del") : t("Pago liberado al profesional el")}{" "}{formatearFechaLarga(escrow.fecha_liberacion, idioma)}.
               </p>
             )}
           </section>
         )}
-        {mostrarCliente && reembolsoCliente > 0 && (
+        {mostrarCliente && !contracargo && reembolsoCliente > 0 && (
           <div className="rounded-lg border border-blue-500/30 bg-blue-500/5 p-3 text-xs text-muted-foreground">
             {reembolsoPendiente ? t("Reembolso al cliente pendiente de confirmación:") : t("Reembolsado al cliente:")}{" "}{formatearEuros(reembolsoCliente, idioma)}{escrow.fecha_reembolso ? ` ${t("el {fecha}", { fecha: formatearFechaLarga(escrow.fecha_reembolso, idioma) })}` : ""}.
             {reembolsoIntegro && (

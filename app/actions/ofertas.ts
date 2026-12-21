@@ -522,18 +522,19 @@ export async function eliminarOferta(ofertaId: string) {
     return { error: await textoServidor("Esta oferta ya está cerrada.") }
   }
 
-  // Repetir el estado leído en el DELETE evita borrar una oferta que haya
-  // cambiado (por ejemplo, aceptada por el cliente) entre ambas consultas.
-  const { data: ofertaEliminada, error } = await supabase
+  // Conservar las versiones del plan al retirar. Una nueva puja puede
+  // reutilizar esta oferta si nunca se contrató. El filtro de estado evita
+  // retirar una oferta aceptada o avisar dos veces ante una carrera.
+  const { data: ofertaRetirada, error } = await supabase
     .from("ofertas")
-    .delete()
+    .update({ estado: "retirada", updated_at: new Date().toISOString() })
     .eq("id", ofertaId)
     .eq("profesional_id", user.id)
     .eq("estado", oferta.estado)
     .select("id")
     .maybeSingle()
-  if (error) return { error: await textoServidor(error.message) }
-  if (!ofertaEliminada) return { error: await textoServidor("La oferta ha cambiado. Actualiza la página e inténtalo de nuevo.") }
+  if (error) return { error: await textoServidor("No se pudo retirar la oferta. Actualiza la página e inténtalo de nuevo.") }
+  if (!ofertaRetirada) return { error: await textoServidor("La oferta ha cambiado. Actualiza la página e inténtalo de nuevo.") }
 
   // El cliente puede estar comparando ofertas ahora mismo: si una desaparece de
   // su lista sin avisar, parece un fallo de la web.

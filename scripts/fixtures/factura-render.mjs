@@ -22,7 +22,7 @@ export function datosFactura({rol='cliente',pagado=true,empresa=false,escrow={},
  return {
   trabajo:{id:'abc00001-0000-4000-8000-000000000001',titulo:'Pintura del salón',precio_acordado:100,estado:pagado?'completado':'pendiente_pago',created_at:'2026-10-05T12:00:00Z'},
   cliente:{nombre:'Cliente',apellido:'de ejemplo',ubicacion:'Madrid'},profesional:{nombre:'Ana',apellido:'Profesional',ubicacion:'Madrid'},oferta,solicitud:null,
-  escrow:pagado?{monto:110,monto_base:100,comision_cliente:10,comision_cliente_retenida:10,comision_proveedor:5,pago_neto_proveedor:95,monto_bruto_proveedor:100,monto_reembolsado:0,estado:'completado',liquidacion_estado:'completada',fecha_retencion:'2026-10-05T12:00:00Z',...escrow}:null,
+  escrow:pagado?{id:'pago',monto:110,monto_base:100,comision_cliente:10,comision_cliente_retenida:10,comision_proveedor:5,pago_neto_proveedor:95,monto_bruto_proveedor:100,monto_reembolsado:0,estado:'completado',liquidacion_estado:'completada',fecha_retencion:'2026-10-05T12:00:00Z',...escrow}:null,
   esCliente:rol==='cliente',esProfesional:rol==='proveedor',esAdmin:rol==='admin',contratado:pagado,
   facturacionCliente:{persona_nombre:'Cliente',persona_apellido:'de ejemplo',persona_documento:'DOCUMENTO DE PRUEBA'},
   facturacionProfesional:empresa?{empresa_nombre:'Reformas Ejemplo S.L.',empresa_cif:'B00000000',empresa_ubicacion:'Madrid',persona_nombre:'Ana',persona_apellido:'Profesional',persona_cargo:'Operadora'}:null,
@@ -35,6 +35,8 @@ export async function renderFactura(opts={}){
  const deps={
   'react/jsx-runtime':jsx,
   '@/lib/i18n-servidor':{getT:async()=>({t,idioma})},
+  '@/lib/supabase/server':{createClient:async()=>({})},
+  '@/lib/ajustes-contracargo':{ajustesContracargo:opts.ajustesContracargo|| (async()=>new Map())},
   'next/navigation':{notFound(){throw Error('NOT_FOUND')}},
   'next/link':{default:props=>jsx.jsx('a',props)},
   '@/lib/comisiones':comisiones,

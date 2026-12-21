@@ -202,5 +202,36 @@ await role('authenticated',ids.client)
 await error(()=>rpc('aceptar_oferta_y_crear_trabajo',[largeOffer,largeRequest,ids.owner,null,1]),/999.999,99/,'Contract acceptance refuses a stage one cent above Checkout maximum')
 await role('postgres')
 check((await one('select count(*)::int n from public.trabajos where oferta_id=$1',[largeOffer])).n===0,'Invalid monetary plan rolls back the entire contract creation')
+// Restore the parent FK omitted by the minimal fixture. Exercise the actual
+// migration with existing plans, including an already contracted offer.
+await db.exec('alter table public.ofertas add foreign key (solicitud_id) references public.solicitudes(id) on delete cascade')
+await db.exec(await readFile(new URL('../migrations/20261213120000_borrado_planes_ofertas_sin_contrato.sql', import.meta.url), 'utf8'))
+await db.exec(await readFile(new URL('../migrations/20261213120500_historial_plan_repuja.sql', import.meta.url), 'utf8'))
+await role('authenticated', ids.client)
+await error(() => db.query('delete from public.solicitudes where id=$1', [request]), /historial contractual/, 'Contracted request stays protected')
+const removable = (await one(`insert into public.solicitudes(cliente_id,titulo,descripcion,ubicacion)
+  values($1,'Dos presupuestos','Servicio de prueba','Madrid') returning id`, [ids.client])).id
+const bids = []
+for (const [provider, mode] of [[ids.owner, 'unico'], [ids.outsider, 'hitos']]) {
+  await role('authenticated', provider)
+  const bid = await one(`insert into public.ofertas(solicitud_id, profesional_id, estado, precio, tiempo_estimado,
+    descripcion, modalidad_pago, plan_hitos, comision_proveedor_porcentaje, comision_proveedor_minima,
+    comision_proveedor_prevista, pago_neto_proveedor_previsto)
+    values($1,$2,'pendiente',100,4,'Presupuesto',$3,$4,10,2,10,90) returning id,plan_version`,
+    [removable, provider, mode, JSON.stringify(mode === 'hitos' ? plan : [])])
+  bids.push(bid.id)
+  const withdraw = () => one("update public.ofertas set estado='retirada' where id=$1 and estado='pendiente' returning id", [bid.id])
+  check((await withdraw()).id === bid.id && !(await withdraw()), 'Only the first withdrawal changes a live offer')
+  const rebid = await one("update public.ofertas set estado='pendiente' where id=$1 and estado='retirada' returning plan_version", [bid.id])
+  check(rebid.plan_version === bid.plan_version + 1, 'Rebidding creates a new plan version')
+}
+const planCount = async ids => (await one('select count(*)::int as n from public.ofertas_planes_hitos where oferta_id=any($1::uuid[])', [ids])).n
+await role('postgres')
+check(await planCount(bids) === 4, 'Withdrawal and rebidding retain prior versions')
+await role('authenticated', ids.client)
+check((await one('delete from public.solicitudes where id=$1 returning id', [removable])).id === removable, 'Client deletes uncontracted request')
+await role('postgres')
+check(await planCount(bids) === 0 && !(await one('select id from public.ofertas where solicitud_id=$1', [removable])), 'Deleted request leaves no bids or orphan plans')
+check(await planCount([offer]) >= 2, 'Contracted offer retains its plan history')
 console.log(`Milestone plan database checks: ${checks} passed`)
 await db.close()

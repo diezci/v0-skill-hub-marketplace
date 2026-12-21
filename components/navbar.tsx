@@ -234,7 +234,7 @@ const Navbar = ({ actorEmpresaLocal }: { actorEmpresaLocal?: ActorEmpresa | null
         const supabase = createClient()
         if (!supabase) return
         const { data: trabajos, error } = await supabase.from("trabajos")
-          .select("id,estado,transacciones_escrow(estado,liquidacion_estado)").in("id", ids)
+          .select("id,estado,transacciones_escrow(estado,liquidacion_estado),disputas(origen,estado,stripe_disputa_estado)").in("id", ids)
         if (!vigente || revision !== revisionCelebracion.current) return
         if (error || !trabajos) { setCelebracion(null); return }
         setCelebracion(actual => actual && celebracionVigente(actual.notificacion.tipo, trabajos.find(t => t.id === actual.notificacion.trabajo_id)) ? actual : null)
