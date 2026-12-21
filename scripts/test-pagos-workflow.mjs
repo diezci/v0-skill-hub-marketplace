@@ -16,7 +16,7 @@ await sql("select set_config('request.jwt.claims', '{\"role\":\"service_role\"}'
 const customer=randomUUID(), provider=randomUUID(), admin=randomUUID()
 for (const [id,role] of [[customer,'cliente'],[provider,'profesional'],[admin,'admin']]) {
  await sql('insert into auth.users(id,email,email_confirmed_at) values($1,$2,now())',[id,`${role}-${id}@example.test`])
- await sql('insert into profiles(id,email,nombre,es_admin) values($1,$2,$3,$4)',[id,`${role}-${id}@example.test`,role,id===admin])
+ await sql('insert into profiles(id,email,nombre,es_admin,verificado) values($1,$2,$3,$4,$5)',[id,`${role}-${id}@example.test`,role,id===admin,id===provider])
 }
 await sql("insert into profesionales(id,titulo,stripe_account_id,stripe_transferencias_habilitadas,stripe_payouts_habilitados,stripe_onboarding_completado) values($1,'Pruebas',$2,true,true,true)",[provider,`acct_${provider}`])
 async function fixture({paid=true, delivered=false, history=false, base=100, customerFee=10, providerFee=5}={}) {

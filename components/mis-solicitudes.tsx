@@ -756,16 +756,20 @@ function MisSolicitudesContenido() {
                       <Button variant="outline" size="sm" onClick={() => abrirEditar(solicitud)}>{t("Publicar una copia")}</Button>
                     </div>
                   ) : (
-                    <div className="flex gap-2 mb-4">
+                    <div className="flex items-center gap-2 mb-4">
                       <Button variant="outline" size="sm" className="bg-transparent" onClick={() => abrirEditar(solicitud)}>
                         <Pencil className="h-4 w-4 mr-1.5" />{t("Editar")}</Button>
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        className="bg-transparent text-destructive border-destructive/40 hover:bg-destructive/10"
-                        onClick={() => setDeleteSolicitud(solicitud)}
-                      >
-                        <Trash2 className="h-4 w-4 mr-1.5" />{t("Borrar")}</Button>
+                      {solicitud.trabajo ? (
+                        <p className="text-sm text-muted-foreground">{t("La demanda forma parte de un historial contractual y debe conservarse")}</p>
+                      ) : (
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          className="bg-transparent text-destructive border-destructive/40 hover:bg-destructive/10"
+                          onClick={() => setDeleteSolicitud(solicitud)}
+                        >
+                          <Trash2 className="h-4 w-4 mr-1.5" />{t("Borrar")}</Button>
+                      )}
                     </div>
                   )}
 

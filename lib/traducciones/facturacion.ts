@@ -1,5 +1,13 @@
 export const EN_FACTURACION: Record<string, string> = {
   "No se pudo cargar el justificante.": "The receipt could not be loaded.",
+  "Pago devuelto por contracargo bancario": "Payment returned through a bank chargeback",
+  "Pago original del cliente": "Original client payment",
+  "Importe devuelto por el banco": "Amount returned by the bank",
+  "Liquidación original del profesional": "Original provider settlement",
+  "Neto transferido originalmente": "Original net transfer",
+  "Reversión de la transferencia": "Transfer reversal",
+  "Neto tras el contracargo": "Net amount after the chargeback",
+  "Transferencia original del": "Original transfer on",
   "Reembolso previsto": "Expected refund",
   "Coste previsto tras la liquidación": "Expected cost after settlement",
   "Importe bruto previsto en la liquidación": "Expected gross settlement amount",

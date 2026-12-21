@@ -60,6 +60,8 @@ async function justificante(cambios = {}, { idioma = "es", esCliente = true, esA
   }
   const pagina = cargar("app/trabajos/[id]/factura/page.tsx", {
     "@/lib/i18n-servidor": { getT: async () => ({ t, idioma }) },
+    "@/lib/supabase/server": { createClient: async () => ({}) },
+    "@/lib/ajustes-contracargo": { ajustesContracargo: async () => new Map() },
     "next/navigation": { notFound() { throw Error("No debe redirigir") } },
     "../datos": { obtenerDatosContratacion: async () => datos, formatearEuros: dinero, formatearFechaLarga: valor => valor || "—", etiquetaMateriales: () => "Según oferta" },
   })

@@ -144,6 +144,8 @@ export async function registrarUsuario(formData: {
     return { data: { success: true, user: authData.user, empresaPendiente: !!registroEmpresa } }
   }
 
+  // handle_new_user ya crea el perfil con los datos del registro. Si falta,
+  // insertarlo sin actualizar la fila existente ni leer sus columnas privadas.
   const { error: profileError } = await supabase
     .from("profiles")
     .upsert(
@@ -160,12 +162,9 @@ export async function registrarUsuario(formData: {
         mayor_edad_confirmada_at: aceptacionLegal,
         mayor_edad_version: "18-plus-2026-08",
       },
-      { onConflict: "id" },
+      { onConflict: "id", ignoreDuplicates: true },
     )
 
-  // Profile may already be auto-created by the DB trigger, or RLS may block
-  // because email confirmation is required and there's no session yet.
-  // We swallow these specific errors silently — the trigger handles the base row.
   // Durante un despliegue escalonado el código puede llegar unos minutos antes
   // que la migración 039. En ese único caso la confirmación ya queda guardada
   // en auth.user_metadata y el trigger existente conserva el perfil base; no se

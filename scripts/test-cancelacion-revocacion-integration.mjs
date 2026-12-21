@@ -98,6 +98,9 @@ try{
  await check('Revocation before accepting/claiming still rejects the former operator',async()=>{
   await sql("update empresa_miembros set estado='activo' where usuario_id=any($1::uuid[])",[[buyerOp,sellerOp]]);const {t,e}=await companyJob();await rpc('diime_gestionar_solicitud_cancelacion',t.id,sellerOp,'solicitar','Antes de revocar',[]);await sql("update empresa_miembros set estado='revocado' where usuario_id=$1",[buyerOp]);await assert.rejects(()=>rpc('diime_bloquear_checkout',t.id,buyerOp,true),error=>error.code==='42501');await assert.rejects(()=>rpc('diime_reclamar_liquidacion',e.id,buyerOp,'cancelacion'),error=>error.code==='42501');
  });
+ // The company setup resets personal verification. The remaining fixtures
+ // create personal offers and require an accredited professional.
+ await sql('update profiles set verificado=true where id=$1',[provider])
  await check('Without a confirmed refund finalization cannot close accepted cancellation',async()=>{
   const f=await fixture();await rpc('diime_gestionar_solicitud_cancelacion',f.trabajo,provider,'solicitar','Sin pago devuelto',[]);await rpc('diime_bloquear_checkout',f.trabajo,customer,true);const e=await rpc('diime_reclamar_liquidacion',f.id,customer,'cancelacion');await fails(()=>rpc('diime_finalizar_liquidacion',e.id,e.liquidacion_operacion_id,e.stripe_charge_id,'re_pending','pending',null));assert.equal((await sql('select estado from trabajos where id=$1',[f.trabajo]))[0].estado,'en_progreso');
  });

@@ -13,6 +13,7 @@ export type HitoBorrador = {
 export type EstadoHito = "pendiente" | "financiado" | "entregado" | "cambios_solicitados" | "aprobado" | "completado" | "cancelado" | "en_disputa"
 
 export const MAX_HITOS = 20
+export const MAX_MENSAJE_HITO = 4000
 export const MIN_HITO_CENTIMOS = 50
 export const MAX_COBRO_HITO_CENTIMOS = 99_999_999
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i

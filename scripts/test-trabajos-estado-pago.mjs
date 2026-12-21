@@ -10,15 +10,31 @@ const source = file.statements.filter(node => ts.isFunctionDeclaration(node) && 
 assert.equal(file.statements.filter(node => ts.isFunctionDeclaration(node) && names.includes(node.name?.text)).length, names.length)
 const code = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText
 
+const ajustes = {}
+const ajusteSource = readFileSync(new URL('../lib/ajustes-contracargo.ts', import.meta.url), 'utf8')
+vm.runInNewContext(ts.transpileModule(ajusteSource, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, {
+  exports: ajustes, require: name => assert.equal(name, 'server-only'),
+})
+
 const completed = { id: 'captured-payment', estado: 'completado', liquidacion_estado: 'completada', fecha_retencion: '2026-11-15', monto_base: 10, monto: 12, comision_cliente: 2, comision_proveedor: 2, pago_neto_proveedor: 8 }
 function fixture(ids = ['job'], capacity = Infinity, actor = 'provider') {
   const failures = new Set()
+  const disputes = []
   let active = 0, profileReads = 0
   const payments = new Map(ids.map(id => [id, [{ ...completed, trabajo_id: id }]]))
   const jobs = ids.map(id => ({ id, cliente_id: 'client', profesional_id: 'provider', estado: 'completado', entregas: [] }))
   const supabase = {
     auth: { getUser: async () => ({ data: { user: { id: actor } } }) },
     from(table) {
+      if (table === 'disputas') {
+        let matches = disputes
+        return {
+          select() { return this },
+          in(key, ids) { matches = matches.filter(row => ids.includes(row[key])); return this },
+          eq(key, value) { matches = matches.filter(row => row[key] === value); return this },
+          then(resolve) { resolve(failures.has('disputas') ? { error: new Error('unavailable') } : { data: matches }) },
+        }
+      }
       let job
       const query = {
         select() { return query }, or() { return query },
@@ -37,8 +53,11 @@ function fixture(ids = ['job'], capacity = Infinity, actor = 'provider') {
     },
   }
   const module = { exports: {} }
-  vm.runInNewContext(code, { module, exports: module.exports, Set, Promise, createClient: async () => supabase, identidadesEmpresas: async () => ({}), textoServidor: async text => text })
-  return { failures, payments, jobs, load: module.exports.obtenerMisTrabajos, profileReads: () => profileReads }
+  vm.runInNewContext(code, { module, exports: module.exports, Set, Promise, require: name => {
+    assert.equal(name, '@/lib/ajustes-contracargo')
+    return ajustes
+  }, createClient: async () => supabase, identidadesEmpresas: async () => ({}), textoServidor: async text => text })
+  return { failures, disputes, payments, jobs, load: module.exports.obtenerMisTrabajos, profileReads: () => profileReads }
 }
 
 test('a later unpaid attempt does not replace a completed payment or expose client fees to the provider', async () => {
@@ -162,4 +181,52 @@ test('the provider summary displays paid or still held milestone totals for each
   assert.equal(value({ ...single, estado: 'completado' }), 8)
   assert.equal(value({ ...single, estado: 'completado', transaccion_escrow: null }), 0)
   assert.equal(value({ ...single, estado: 'en_progreso', transaccion_escrow: null }), 8)
+})
+
+const reversal = {
+  escrow_id: completed.id, origen: 'stripe', estado: 'resuelta', stripe_disputa_estado: 'lost',
+  'contracargo_conciliacion->>estado': 'completada', 'contracargo_conciliacion->>resultado': 'lost',
+  stripe_transfer_reversal_id: 'recovery-private',
+}
+
+test('recovered transfers have zero current net without altering the original settlement or exposing bank identifiers', async () => {
+  const f = fixture()
+  f.disputes.push(reversal)
+  const result = await f.load()
+  const pago = result.data[0].transaccion_escrow
+  assert.equal(pago.transferencia_revertida, true)
+  assert.equal(pago.pago_neto_proveedor, 0)
+  assert.equal(f.payments.get('job')[0].pago_neto_proveedor, 8)
+  assert.equal(JSON.stringify(result).includes('recovery-private'), false)
+  const client = fixture(['job'], Infinity, 'client')
+  client.disputes.push(reversal)
+  const visible = (await client.load()).data[0].transaccion_escrow
+  assert.equal('transferencia_revertida' in visible, false)
+  assert.equal('pago_neto_proveedor' in visible, false)
+})
+
+test('only a confirmed recovery for this payment reduces the amount received', async () => {
+  const f = fixture()
+  for (const change of [
+    { estado: 'abierta' }, { origen: 'usuario' }, { stripe_disputa_estado: 'won' },
+    { 'contracargo_conciliacion->>estado': 'procesando' }, { stripe_transfer_reversal_id: null },
+    { escrow_id: 'another-payment' },
+  ]) f.disputes.push({ ...reversal, ...change })
+  const pago = (await f.load()).data[0].transaccion_escrow
+  assert.equal(pago.pago_neto_proveedor, 8)
+  assert.equal('transferencia_revertida' in pago, false)
+  f.failures.add('disputas')
+  assert.ok((await f.load()).error)
+})
+
+test('a recovered stage does not remove its sibling from milestone totals', async () => {
+  const f = fixture()
+  f.jobs[0].modalidad_pago = 'hitos'
+  f.payments.set('job', [
+    { ...completed, hito_id: 'first', pago_neto_proveedor: 18 },
+    { ...completed, hito_id: 'second', id: 'another-payment', pago_neto_proveedor: 27 },
+  ])
+  f.disputes.push(reversal)
+  const job = (await f.load()).data[0]
+  assert.equal(job.cobros_hitos_proveedor.liquidado_centimos, 2700)
 })

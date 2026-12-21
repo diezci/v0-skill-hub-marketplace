@@ -329,3 +329,21 @@ test("participants can decline an expired work amendment while the agreed milest
   page.state(0, { ...datos, fecha_final: "2027-01-03" })
   assert.equal(button(page.render({ trabajoId: "trabajo" }), "Aceptar cambios").props.disabled, false)
 })
+
+test("milestone delivery and change dialogs show and enforce the database message limit", () => {
+  for (const [rol, label] of [["cliente", "Pedir cambios"], ["proveedor", "Entregar hito"]]) {
+    const plan = { trabajo_id: "work", titulo: "Reforma", rol, modalidad_pago: "hitos", estado: "en_progreso", plan_version: 2, precio_centimos: 10000, propuesta: null,
+      puede_entregar: rol === "proveedor", puede_aprobar: rol === "cliente",
+      hitos: baseHitos().map((hito, i) => ({ ...hito, estado: i ? "pendiente" : rol === "cliente" ? "entregado" : "financiado", bloqueado: !i })),
+    }
+    const page = harness("components/hitos/trabajo-hitos.tsx", "PanelHitosTrabajo")
+    const render = () => page.render({ trabajoId: "work" })
+    page.state(0, plan); page.state(1, false)
+    button(render(), label).props.onClick()
+    const control = walk(render()).find(node => node.props.id === "hito-mensaje")
+    assert.equal(control.props.maxLength, 4000)
+    control.props.onChange({ target: { value: "abc" } })
+    const hint = walk(render()).find(node => node.props.id === control.props["aria-describedby"])
+    assert.equal(text(hint), "3 de 4000 caracteres")
+  }
+})

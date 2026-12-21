@@ -784,7 +784,11 @@ function TrabajoCard({
   // "completado" (pago liberado al proveedor).
   const escrowEstado = trabajo.transaccion_escrow?.estado
   const isPaid = ["retenido", "fondos_retenidos", "liquidando", "liberado", "completado"].includes(escrowEstado)
-  const isPaymentReleased = escrowEstado === "completado"
+  const revertido = trabajo.transaccion_escrow?.transferencia_revertida === true
+  const reembolsado = escrowEstado === "reembolsado"
+  const canceladoSinPago = trabajo.estado === "cancelado" && !escrowEstado
+  const isPaymentReleased = escrowEstado === "completado" && !revertido
+  const reembolsoParcial = isPaymentReleased && Number(trabajo.transaccion_escrow?.monto_reembolsado) > 0
   const pagoNeto = Number(
     trabajo.transaccion_escrow?.pago_neto_proveedor ?? calcularPagoProveedor(trabajo.precio_acordado || 0).pagoNeto,
   )
@@ -874,7 +878,7 @@ function TrabajoCard({
                 <Calendar className="h-4 w-4 text-muted-foreground" />
                 <span>{formatDate(trabajo.fecha_inicio)}</span>
               </div>
-              {trabajo.fecha_estimada_fin && trabajo.estado !== "completado" && (
+              {trabajo.fecha_estimada_fin && !["completado", "cancelado", "rechazado"].includes(trabajo.estado) && (
                 <div className="flex items-center gap-2">
                   <Timer className="h-4 w-4 text-muted-foreground" />
                   <span className={daysRemaining && daysRemaining < 0 ? "text-red-500 font-medium" : ""}>
@@ -912,7 +916,11 @@ function TrabajoCard({
               <AvisoLiquidacionPago escrow={trabajo.transaccion_escrow} parte="proveedor" />
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2">
-                  {isPaid ? (
+                  {revertido || reembolsado || canceladoSinPago ? (
+                    <span className="text-sm font-medium">
+                      {revertido ? t("Transferencia revertida por el banco") : reembolsado ? t("Pago reembolsado al cliente") : t("Cancelado sin pago")}
+                    </span>
+                  ) : isPaid ? (
                     <>
                       <ShieldCheck className="h-5 w-5 text-emerald-500" />
                       <span className="text-sm">
@@ -937,10 +945,14 @@ function TrabajoCard({
                   </span>
                 )}
               </div>
-              <p className="text-xs text-muted-foreground mt-1">
-                {t("Precio acordado")}{" "}{formatCurrency(trabajo.precio_acordado || 0)} {" "}{t("− comisión Diime (")}{formatCurrency(comisionProveedor)}) ={" "}
-                <span className="font-medium text-foreground">{formatCurrency(pagoNeto)} {" "}{t("netos")}</span>
-              </p>
+              {!(revertido || reembolsado || canceladoSinPago) && (
+                <p className="text-xs text-muted-foreground mt-1">
+                  {reembolsoParcial ? t("Importe tras el reembolso") : t("Precio acordado")}{" "}
+                  {formatCurrency(reembolsoParcial ? pagoNeto + comisionProveedor : trabajo.precio_acordado || 0)}{" "}
+                  {t("− comisión Diime (")}{formatCurrency(comisionProveedor)}) ={" "}
+                  <span className="font-medium text-foreground">{formatCurrency(pagoNeto)} {" "}{t("netos")}</span>
+                </p>
+              )}
               <div className="flex gap-3 mt-2">
                 <EnlaceJustificante
                   trabajoId={trabajo.id}
@@ -1026,7 +1038,12 @@ function TrabajoCard({
           {/* Completed Payment Status */}
           {showPaymentStatus && !showPendingConfirmation && (
             <div className="lg:w-56 p-6 bg-muted/30 border-t lg:border-t-0 lg:border-l flex flex-col justify-center items-center">
-              {isPaymentReleased ? (
+              {revertido ? (
+                <>
+                  <p className="font-medium">{t("Neto tras la reversión")}</p>
+                  <p className="text-2xl font-bold">{formatCurrency(pagoNeto)}</p>
+                </>
+              ) : isPaymentReleased ? (
                 <>
                   <div className="p-3 rounded-full bg-emerald-500/10 mb-3">
                     <CheckCheck className="h-8 w-8 text-emerald-500" />

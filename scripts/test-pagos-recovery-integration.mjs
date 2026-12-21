@@ -25,13 +25,13 @@ async function restore(name,withMigrations) {
       DO $$ BEGIN CREATE ROLE service_role NOLOGIN BYPASSRLS; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
       CREATE SCHEMA auth; CREATE SCHEMA extensions;
       CREATE SCHEMA storage;
-      CREATE TABLE storage.buckets(id text primary key,name text,public boolean,file_size_limit bigint);
+      CREATE TABLE storage.buckets(id text primary key,name text,public boolean,file_size_limit bigint,allowed_mime_types text[]);
       CREATE TABLE storage.objects(id uuid primary key default gen_random_uuid(),bucket_id text,name text);
       ALTER TABLE storage.objects ENABLE ROW LEVEL SECURITY;
       GRANT USAGE ON SCHEMA storage TO anon,authenticated,service_role;
       GRANT ALL ON storage.objects TO service_role; CREATE EXTENSION pgcrypto WITH SCHEMA extensions;
       CREATE TABLE auth.users(id uuid primary key,email text,email_confirmed_at timestamptz,raw_user_meta_data jsonb DEFAULT '{}',raw_app_meta_data jsonb DEFAULT '{}',banned_until timestamptz,phone text,encrypted_password text,email_change text,phone_change text,confirmation_token text,recovery_token text,updated_at timestamptz);
-      CREATE TABLE auth.sessions(id uuid primary key,user_id uuid);
+      CREATE TABLE auth.sessions(id uuid primary key,user_id uuid,not_after timestamptz);
       CREATE TABLE auth.identities(id uuid default gen_random_uuid(),user_id uuid);
       CREATE FUNCTION auth.jwt() RETURNS jsonb LANGUAGE sql STABLE AS $f$ SELECT coalesce(nullif(current_setting('request.jwt.claims',true),''),'{}')::jsonb $f$;
       CREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql STABLE AS $f$ SELECT nullif(coalesce(auth.jwt()->>'sub',current_setting('request.jwt.claim.sub',true)),'')::uuid $f$;

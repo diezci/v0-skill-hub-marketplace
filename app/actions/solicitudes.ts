@@ -560,9 +560,14 @@ export async function actualizarSolicitud(
 async function demandaConPagoHistorico(supabase: any, id: string) {
   const { data, error } = await supabase.from("trabajos")
     .select("transacciones_escrow(estado, fecha_retencion)").eq("solicitud_id", id)
-  return { error: error?.message, pagado: (data || []).some((t: any) =>
-    (t.transacciones_escrow || []).some((e: any) => e.fecha_retencion ||
-      ["retenido", "fondos_retenidos", "liberado", "completado", "reembolsado", "disputa"].includes(e.estado))) }
+  const contratos = data || []
+  return {
+    error: error?.message,
+    conContrato: contratos.length > 0,
+    pagado: contratos.some((t: any) =>
+      (t.transacciones_escrow || []).some((e: any) => e.fecha_retencion ||
+        ["retenido", "fondos_retenidos", "liberado", "completado", "reembolsado", "disputa"].includes(e.estado))),
+  }
 }
 
 // Conserva los destinatarios antes del DELETE en cascada; enviar el aviso se
@@ -627,6 +632,9 @@ export async function eliminarSolicitud(id: string) {
   const historico = await demandaConPagoHistorico(supabase, id)
   if (historico.error) return { error: await textoServidor(historico.error) }
   if (historico.pagado) return { error: await textoServidor("Esta demanda conserva un contrato pagado. Publica una copia para cambiar las condiciones sin alterar el historial.") }
+  // Incluso un contrato cancelado sin pago permite editar, pero impide borrar
+  // la demanda original (guardar_integridad_solicitud).
+  if (historico.conContrato) return { error: await textoServidor("La demanda forma parte de un historial contractual y debe conservarse") }
 
   const { destinatarios, error: errorDestinatarios } = await destinatariosConPuja(supabase, id)
   if (errorDestinatarios) return { error: await textoServidor(errorDestinatarios.message) }
@@ -636,7 +644,11 @@ export async function eliminarSolicitud(id: string) {
     .delete()
     .eq("id", id)
     .eq("cliente_id", user.id)
+    .eq("estado", "abierta")
     .select("id")
+  if (error?.code === "23503") {
+    return { error: await textoServidor("No se puede borrar la demanda porque tiene registros vinculados que deben conservarse.") }
+  }
   if (error) return { error: await textoServidor(error.message) }
   // Una petición concurrente o un cambio de permisos puede dejar cero filas
   // afectadas sin error SQL. Tampoco debe anunciar una retirada que no hizo.
