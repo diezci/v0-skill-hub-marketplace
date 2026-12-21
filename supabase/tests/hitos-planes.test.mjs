@@ -205,8 +205,8 @@ check((await one('select count(*)::int n from public.trabajos where oferta_id=$1
 // Restore the parent FK omitted by the minimal fixture. Exercise the actual
 // migration with existing plans, including an already contracted offer.
 await db.exec('alter table public.ofertas add foreign key (solicitud_id) references public.solicitudes(id) on delete cascade')
-await db.exec(await readFile(new URL('../migrations/20261213120000_borrado_planes_ofertas_sin_contrato.sql', import.meta.url), 'utf8'))
-await db.exec(await readFile(new URL('../migrations/20261213120500_historial_plan_repuja.sql', import.meta.url), 'utf8'))
+await db.exec(await readFile(new URL('../migrations/20261221185003_borrado_planes_ofertas_sin_contrato.sql', import.meta.url), 'utf8'))
+await db.exec(await readFile(new URL('../migrations/20261221185011_historial_plan_repuja.sql', import.meta.url), 'utf8'))
 await role('authenticated', ids.client)
 await error(() => db.query('delete from public.solicitudes where id=$1', [request]), /historial contractual/, 'Contracted request stays protected')
 const removable = (await one(`insert into public.solicitudes(cliente_id,titulo,descripcion,ubicacion)
