@@ -60,6 +60,7 @@ function formFixture(file, name, { initial = {}, props = {}, result = { success:
     "@/hooks/use-destino-notificacion": { useDestinoNotificacion() {} },
     "@/lib/urgencias": { URGENCIAS: [], fechaHoyEnEspana: () => "2026-11-06" },
     "@/lib/comisiones": { PLATFORM_CONFIG: {}, calcularTotalCliente: () => ({}) },
+    "@/lib/hitos": load(read("lib/hitos.ts"), {}),
     "@/lib/utils": { formatearPrecioEuros: value => String(value || 0), formatearRangoPresupuesto: () => "" },
     "@/app/actions/disputes": { rechazarEntrega: async (...args) => { calls.push(args); if (throws) throw Error("synthetic network interruption"); return result } },
     "@/app/actions/trabajos": { obtenerMisTrabajos: async () => ({ data: [] }) },
