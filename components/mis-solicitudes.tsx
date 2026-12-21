@@ -1,6 +1,7 @@
 "use client"
 
 import Link from "next/link"
+import { ErrorCargaSolicitudes, InicioMisSolicitudes } from "@/components/avisos-mis-solicitudes"
 import { EnlaceJustificante } from "@/components/enlace-justificante"
 import { HitosSolicitud, TarjetaTrabajoHitos } from "@/components/hitos/resumen-plan-hitos"
 import { PlanHitosEditor } from "@/components/hitos/plan-hitos-editor"
@@ -13,7 +14,7 @@ import { IdentidadEmpresa } from "@/components/identidad-empresa"
 import { useT, useIdioma } from "@/components/idioma-provider"
 import { localeDe } from "@/lib/i18n"
 
-import { useState, useEffect, useRef, Suspense } from "react"
+import { useState, useEffect, useRef, useTransition, Suspense } from "react"
 import { useNotificacionesSeccion } from "@/hooks/use-notificaciones-seccion"
 import { useDestinoNotificacion } from "@/hooks/use-destino-notificacion"
 import { AvisosTarjeta } from "@/components/avisos-tarjeta"
@@ -97,6 +98,7 @@ function MisSolicitudesContenido() {
   const [trabajos, setTrabajos] = useState<any[]>([])
   const [loading, setLoading] = useState(true)
   const [errorCarga, setErrorCarga] = useState(false)
+  const [comprobandoSesion, comprobarSesion] = useTransition()
   const [reintentoCarga, setReintentoCarga] = useState(0)
   const [selectedSolicitud, setSelectedSolicitud] = useState<any>(null)
   const [selectedTrabajo, setSelectedTrabajo] = useState<any>(null)
@@ -266,10 +268,15 @@ function MisSolicitudesContenido() {
           obtenerMisTrabajos(),
           obtenerMisDisputas(),
         ])
+        if (!vigente) return
         if (solicitudesResult.error || trabajosResult.error || disputasResult.error) {
+          // Si la sesión ha caducado durante el sondeo, la página vuelve a
+          // distinguir la falta de sesión de un fallo temporal de conexión.
+          if ([solicitudesResult, trabajosResult, disputasResult].some(r => r.codigo === "NO_AUTENTICADO")) {
+            comprobarSesion(() => router.refresh())
+          }
           throw new Error("Lectura incompleta")
         }
-        if (!vigente) return
         setDisputasCount((disputasResult.data || []).filter((d: any) => d.soy_cliente && d.estado === "abierta").length)
         setSolicitudes(solicitudesResult.data || [])
         setTrabajos(trabajosResult.data || [])
@@ -287,7 +294,7 @@ function MisSolicitudesContenido() {
       if (document.visibilityState === "visible") void cargarDatos(false)
     }, 15000)
     return () => { vigente = false; clearInterval(id) }
-  }, [reintentoCarga])
+  }, [reintentoCarga, router])
 
   const handleAceptarOferta = async (oferta: any, solicitud: any) => {
     toast({
@@ -499,7 +506,7 @@ function MisSolicitudesContenido() {
   const avisosSolicitud = (solicitud: any) => paraEntidad({ solicitudId: solicitud.id, trabajoId: solicitud.trabajo?.id })
   const estiloAviso = (solicitud: any) => avisosSolicitud(solicitud).length ? "ring-2 ring-primary/50 border-primary/40" : ""
 
-  if (loading) {
+  if (loading || comprobandoSesion) {
     return (
       <div className="flex items-center justify-center py-12">
         <Loader2 className="h-8 w-8 animate-spin text-primary" />
@@ -508,14 +515,18 @@ function MisSolicitudesContenido() {
   }
 
   if (errorCarga) {
-    return <div role="alert" className="rounded-lg border border-destructive/40 p-6 space-y-3">
-      <p>{t("No se pudieron cargar tus solicitudes y trabajos. Inténtalo de nuevo.")}</p>
-      <Button onClick={() => setReintentoCarga((n) => n + 1)}>{t("Reintentar")}</Button>
-    </div>
+    return <ErrorCargaSolicitudes reintentar={() => setReintentoCarga((n) => n + 1)} />
+  }
+
+  if (solicitudes.length === 0 && disputasCount === 0 && activeTab !== "disputas") {
+    return <InicioMisSolicitudes />
   }
 
   return (
     <div className="space-y-6">
+      <p className="text-muted-foreground">
+        {t("Gestiona las solicitudes de servicios que has publicado. Revisa las ofertas recibidas, el estado de cada solicitud y el progreso de los trabajos contratados.")}
+      </p>
       {/* Estas tarjetas SON la navegación: cada una salta a su pestaña. Antes
           había además una barra de pestañas debajo con exactamente los mismos
           cinco destinos, que solo duplicaba esto. */}
@@ -646,9 +657,10 @@ function MisSolicitudesContenido() {
             <Card>
               <CardContent className="flex flex-col items-center justify-center py-12">
                 <FileText className="h-12 w-12 text-muted-foreground mb-4" />
-                <p className="text-lg font-medium">{t("No tienes solicitudes pendientes")}</p>
-                <p className="text-muted-foreground text-center mt-1">{t("Publica una nueva solicitud de servicio desde la página principal")}</p>
-                <Button className="mt-4" onClick={() => router.push("/")}>{t("Crear Solicitud")}</Button>
+                <p className="text-lg font-medium">{t("No tienes solicitudes abiertas")}</p>
+                <Button asChild className="mt-4">
+                  <Link href="/#publicar-demanda">{t("Crear Solicitud")}</Link>
+                </Button>
               </CardContent>
             </Card>
           ) : (

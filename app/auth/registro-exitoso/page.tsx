@@ -31,7 +31,18 @@ export default async function RegistroExitosoPage({
             <CardDescription>{t("Ya formas parte de Diime")}</CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
-            {destino && <div className="rounded-lg border border-primary/30 p-4"><p className="mb-3 text-sm text-muted-foreground">{t("Confirma tu correo y continúa para aceptar la invitación desde tu cuenta.")}</p><Button asChild className="w-full"><Link href={destino}>{t("Continuar")}<ArrowRight className="size-4" /></Link></Button></div>}
+            {destino && (
+              <div className="rounded-lg border border-primary/30 p-4">
+                <p className="mb-3 text-sm text-muted-foreground">
+                  {destino.startsWith("/mi-empresa/invitaciones/")
+                    ? t("Confirma tu correo y continúa para aceptar la invitación desde tu cuenta.")
+                    : t("Confirma tu correo para continuar con tu cuenta de Diime.")}
+                </p>
+                <Button asChild className="w-full">
+                  <Link href={destino}>{t("Continuar")}<ArrowRight className="size-4" /></Link>
+                </Button>
+              </div>
+            )}
             {/* Paso siguiente para quien va a ofrecer servicios: sin categorías
                 ni provincias no le llegará ninguna demanda, así que se explica. */}
             <div

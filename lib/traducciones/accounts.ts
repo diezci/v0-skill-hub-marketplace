@@ -54,6 +54,7 @@ export const EN_ACCOUNTS: Record<string, string> = {
   "¡Email enviado!": "Email sent!",
   "Hemos enviado un enlace de recuperación a": "We have sent a password reset link to",
   ". Por favor revisa tu bandeja de entrada y sigue las instrucciones.": ". Please check your inbox and follow the instructions.",
+  "Confirma tu correo para continuar con tu cuenta de Diime.": "Confirm your email to continue with your Diime account.",
   "¡Cuenta creada!": "Account created!",
   "Ya formas parte de Diime": "You are now part of Diime",
   "Ya solo te falta tu perfil profesional": "All you need now is your professional profile",
