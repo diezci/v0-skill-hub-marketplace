@@ -1,0 +1,69 @@
+name: Pruebas privadas de Diime
+on:
+  workflow_dispatch:
+    inputs:
+      muestra:
+        description: Tamaño de la simulación aislada
+        required: true
+        type: choice
+        options: [piloto, completo]
+        default: piloto
+  push:
+    branches: [codex/diime-qa-privada, main]
+    paths:
+      - '.github/workflows/diime-qa-privada.yml'
+      - 'scripts/qa-privada/**'
+      - 'scripts/test-qa-privada.mjs'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: diime-qa-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  simulacion:
+    if: github.repository == 'diezci/v0-skill-hub-marketplace' && (github.event_name == 'push' || github.ref == 'refs/heads/main')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Preparar entorno desechable
+        run: |
+          npm install --global pnpm@10.34.5
+          pnpm install --frozen-lockfile
+          npm install --prefix "$RUNNER_TEMP/qa" --no-package-lock --ignore-scripts playwright@1.62.1
+          "$RUNNER_TEMP/qa/node_modules/.bin/playwright" install chromium
+          echo "DIIME_PLAYWRIGHT_MODULE=$RUNNER_TEMP/qa/node_modules/playwright/index.mjs" >> "$GITHUB_ENV"
+      - name: Comprobar el aislamiento y las correcciones
+        run: |
+          node --test scripts/test-qa-privada.mjs scripts/test-solicitud-entrega-oferta.mjs scripts/test-actividad-ui.mjs scripts/test-hitos-factura.mjs scripts/test-factura-iva.mjs scripts/test-rechazo-adjuntos-ui.mjs
+      - name: Verificar la versión publicada y los accesos sin altas válidas
+        if: github.ref == 'refs/heads/main'
+        run: |
+          node scripts/qa-privada/version.mjs
+          node scripts/test-production-entry.mjs
+          node scripts/test-auth-production.mjs
+      - name: Recorrer el ciclo completo con base independiente y pagos simulados
+        env:
+          MUESTRA: ${{ inputs.muestra || 'piloto' }}
+        run: node scripts/qa-privada/ejecutar.mjs "--$MUESTRA"
+      - name: Confirmar que sigue publicada la misma versión
+        if: github.ref == 'refs/heads/main'
+        run: node scripts/qa-privada/version.mjs
+      - name: Conservar solo recuentos y controles anónimos
+        uses: actions/upload-artifact@v4
+        with:
+          name: resultado-simulacion
+          path: |
+            .build/qa-privada/resumen-*.json
+            .build/qa-privada/ui.json
+          retention-days: 7
+          if-no-files-found: error
+          include-hidden-files: true

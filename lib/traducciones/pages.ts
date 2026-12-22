@@ -1,6 +1,7 @@
 // Reviewed English translations for public pages, legal documents and administration.
 export const EN_PAGES: Record<string, string> = {
   "Dashboard": "Dashboard",
+  "Pruebas privadas": "Private tests",
   "Operaciones": "Operations",
   "Usuarios": "Users",
   "Verificaciones": "Verifications",

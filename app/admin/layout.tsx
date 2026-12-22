@@ -8,7 +8,7 @@ import Link from "next/link"
 import { createClient } from "@/lib/supabase/client"
 import { cerrarSesionActual, cierreSesionSolicitado } from "@/lib/auth-logout"
 import { useToast } from "@/hooks/use-toast"
-import { Loader2, Users, Scale, CreditCard, LayoutDashboard, LogOut, ChevronRight, ShieldAlert, MessageSquare, Briefcase, Bell, BellRing, BadgeCheck, ExternalLink, WalletCards } from "lucide-react"
+import { FlaskConical, Loader2, Users, Scale, CreditCard, LayoutDashboard, LogOut, ChevronRight, ShieldAlert, MessageSquare, Briefcase, Bell, BellRing, BadgeCheck, ExternalLink, WalletCards } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
 import { SelectorIdioma } from "@/components/selector-idioma"
@@ -22,6 +22,7 @@ import { EMPRESA_ESPECIALIZADA_HABILITADA } from "@/lib/producto"
 const navItems = [
   { href: "/admin", label: "Dashboard", icon: LayoutDashboard },
   { href: "/admin/operaciones", label: "Operaciones", icon: BellRing },
+  { href: "/admin/pruebas", label: "Pruebas privadas", icon: FlaskConical },
   { href: "/admin/usuarios", label: "Usuarios", icon: Users },
   { href: "/admin/verificaciones", label: "Verificaciones", icon: BadgeCheck },
   { href: "/admin/portfolio", label: "Portfolio", icon: BadgeCheck },

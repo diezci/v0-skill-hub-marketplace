@@ -52,6 +52,9 @@ export async function registrarUsuario(formData: {
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(texto(formData.email))) {
     return { error: await textoServidor("Email inválido") }
   }
+  if (process.env.DIIME_PRIVATE_QA && process.env.DIIME_PRIVATE_QA !== "off" && !/^[^@\s]+@example\.test$/i.test(texto(formData.email))) {
+    return { error: "Usa una dirección ficticia de @example.test en el entorno de pruebas." }
+  }
   if (typeof formData.password !== "string" || formData.password.length < 6) {
     return { error: await textoServidor("La contraseña debe tener al menos 6 caracteres") }
   }

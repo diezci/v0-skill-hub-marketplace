@@ -133,6 +133,9 @@ export async function obtenerResumenOperativo() {
 
 export async function enviarAlertaOperativaDiaria() {
   const resumen = await resumirCategorias(CATEGORIAS_ALERTA_DIARIA)
+  if (process.env.DIIME_PRIVATE_QA && process.env.DIIME_PRIVATE_QA !== "off") {
+    return { enviado: false, motivo: "pruebas_privadas", resumen }
+  }
   if (resumen.total === 0) return { enviado: false, motivo: "sin_alertas", resumen }
 
   const apiKey = process.env.RESEND_API_KEY

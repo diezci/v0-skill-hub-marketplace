@@ -290,6 +290,9 @@ async function contarPendientesUsuario(admin: AdminClient, usuarioId: string) {
 }
 
 export async function enviarPushAUsuario(usuarioId: string, aviso: AvisoPush) {
+  if (process.env.DIIME_PRIVATE_QA && process.env.DIIME_PRIVATE_QA !== "off") {
+    return { encontrados: 0, enviados: 0 }
+  }
   try {
     const admin = createAdminClient()
     if (!admin) {

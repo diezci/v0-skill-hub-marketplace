@@ -1,5 +1,11 @@
+import { validarEntornoQA } from "./lib/qa-privada.mjs"
+
+const buildQA = process.env.DIIME_PRIVATE_QA || "off"
+validarEntornoQA(process.env, buildQA)
+
 /** @type {import('next').NextConfig} */
 const nextConfig = {
+  env: { DIIME_QA_BUILD: buildQA },
   async redirects() {
     // Preserve query parameters in historical company emails and push links.
     return [{ source: "/perfil-empresa", destination: "/mi-empresa", permanent: false }]

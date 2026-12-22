@@ -103,6 +103,10 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Invalid signature" }, { status: 400 })
   }
 
+  if (process.env.DIIME_PRIVATE_QA && process.env.DIIME_PRIVATE_QA !== "off" && event.livemode !== false) {
+    return NextResponse.json({ error: "Test event required" }, { status: 400 })
+  }
+
   try {
     if (!(await registrarEvento(event))) return NextResponse.json({ received: true, duplicate: true })
     const supabase = getAdminClient()
