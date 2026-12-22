@@ -156,3 +156,62 @@ assert.equal(resolverDisputa(new URLSearchParams("trabajo=job-1&disputa=missing"
 assert.equal(resolverDisputa(new URLSearchParams("trabajo=job-1")), null, "Ambiguous legacy links stay at the section")
 assert.equal(resolverDisputa(new URLSearchParams("trabajo=job-2")).id, "disputa-case-c", "Unique legacy case stays navigable")
 console.log("Activity UI OK: navigation, reopening, scoped reading, snapshots and exact dispute targeting after reopening a case.")
+
+// Read the same fields as the participant action. The case may have closed
+// before the job was eventually paid and completed.
+let actor = "cliente"
+const mediaciones = [
+  { id: "sin-pago", estado_trabajo_previo: "pendiente_pago", resolucion: "cliente", actual: "cancelado" },
+  { id: "reanudada", estado_trabajo_previo: "pendiente_pago", resolucion: "proveedor", actual: "completado" },
+  { id: "fin-hitos", estado_trabajo_previo: "en_progreso", resolucion: "cliente", actual: "cancelado" },
+  { id: "mas-hitos", estado_trabajo_previo: "en_progreso", resolucion: "proveedor", actual: "en_progreso" },
+].map(d => ({
+  ...d, trabajo_id: d.id, origen: "usuario", escrow_id: null, estado: "resuelta", created_at: "2026-12-22",
+  cliente_id: "cliente", profesional_id: "proveedor", tipo: "cliente",
+}))
+function from(tabla) {
+  let campos, id
+  return {
+    select(columnas) { campos = columnas.split(",").map(x => x.trim()); return this },
+    or() { return this },
+    order() {
+      assert.equal(tabla, "disputas")
+      return { data: mediaciones.map(d => Object.fromEntries(campos.map(c => [c, d[c]]))) }
+    },
+    in() { assert.equal(tabla, "profiles"); return { data: [] } },
+    eq(_, valor) { id = valor; return this },
+    maybeSingle() {
+      assert.equal(tabla, "trabajos")
+      return { data: { estado: mediaciones.find(d => d.trabajo_id === id).actual } }
+    },
+  }
+}
+const { obtenerMisDisputas } = cargar("app/actions/disputes.ts", {
+  "@/lib/supabase/server": { createClient: async () => ({ from, auth: { getUser: async () => ({ data: { user: { id: actor } } }) } }) },
+  "@/lib/supabase/admin": {}, "@/lib/i18n-servidor": {}, "@/lib/notificaciones-contexto": {},
+  "@/lib/empresas/identidad": {}, "@/lib/empresas/notificaciones": {}, "@/lib/flujo-pagos": {}, "@/lib/entregas": {}, "next/cache": {},
+})
+const texto = n => Array.isArray(n) ? n.map(texto).join(" ") : typeof n === "string" ? n : n?.props ? texto(n.props.children) : ""
+for (actor of ["cliente", "proveedor"]) {
+  const { data } = await obtenerMisDisputas()
+  disputas.splice(0, disputas.length, ...data)
+  const conPago = { ...data[0], id: "pagada", escrow_id: "pago", estado_trabajo_previo: "en_progreso", hito: { id: "hito" } }
+  disputas.push(conPago, { ...conPago, id: "liberada", resolucion: "proveedor" }, { ...conPago, id: "parcial", resolucion: "parcial" })
+  const tarjetas = walk(MisDisputas({ rol: actor })).filter(n => n.type === "Card")
+  const caso = id => texto(tarjetas.find(n => n.props.id === `disputa-${id}`))
+  assert.match(caso("sin-pago"), /canceló la contratación antes del pago/)
+  assert.match(caso("reanudada"), /quedó pendiente de pago/)
+  assert.match(caso("sin-pago"), actor === "cliente" ? /Resuelta a tu favor/ : /Resuelta en tu contra/)
+  assert.match(caso("fin-hitos"), /canceló los hitos pendientes sin modificar los pagos anteriores/)
+  assert.match(caso("mas-hitos"), /mantuvo los hitos pendientes sin modificar los pagos anteriores/)
+  for (const d of mediaciones) assert.doesNotMatch(caso(d.id), /reembolsado|liberado el pago/)
+  assert.match(caso("pagada"), /reembolsado el importe/)
+  assert.match(caso("liberada"), /liberado el pago/)
+  assert.match(caso("parcial"), /reembolsado una parte/)
+  disputas.splice(0, disputas.length, { ...data[0], estado: "abierta" }, { ...conPago, estado: "abierta" })
+  const mixtas = walk(MisDisputas({ rol: actor })).filter(n => n.type === "Card")
+  assert.match(texto(mixtas[0]), /no afecta a ningún pago confirmado/)
+  assert.doesNotMatch(texto(mixtas[0]), /pago sigue confirmado/)
+  assert.match(texto(mixtas[1]), /pago sigue confirmado/)
+}
+console.log("Mediation history OK for both parties before payment, between milestones, after resuming, and for paid disputes.")

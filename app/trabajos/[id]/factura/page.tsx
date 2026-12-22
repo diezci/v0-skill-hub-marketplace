@@ -178,6 +178,7 @@ export default async function FacturaPage({
   // pueden usarla para ver la parte económica ajena.
   const mostrarCliente = esAdmin ? vistaAdmin !== "proveedor" : esCliente
   const mostrarProveedor = esAdmin ? vistaAdmin !== "cliente" : esProfesional
+  const cancelado = trabajo.estado === "cancelado" || trabajo.estado === "rechazado"
   if (trabajo.modalidad_pago === "hitos") {
     const estados: Record<string, string> = { pendiente: "Pendiente de aportar", financiado: "Pagado · pendiente de entrega", entregado: "Entrega pendiente de aprobación", cambios_solicitados: "Cambios solicitados", aprobado: "Liquidación en curso", completado: "Liquidado", cancelado: "Cancelado", en_disputa: "En disputa" }
     return <main className="container mx-auto max-w-3xl px-4 pb-16 pt-24">
@@ -185,25 +186,26 @@ export default async function FacturaPage({
       <article className="space-y-6 rounded-2xl border bg-card p-4 sm:p-8">
         <header className="flex justify-between gap-4 border-b pb-5"><div><h1 className="text-2xl font-bold">{t("Contrato y pagos por hitos")}</h1><p className="mt-1 text-muted-foreground">{trabajo.titulo}</p><p className="mt-2 text-xs text-muted-foreground">Ref. {trabajo.id} · {t("Versión {numero}", { numero: trabajo.plan_version })}</p></div><DiimeLogo className="h-10 w-10 shrink-0" /></header>
         <div className="grid gap-6 text-sm sm:grid-cols-2"><ParteFactura titulo={t("Cliente")} facturacion={facturacionCliente} perfil={cliente} emailFallback={cliente?.email} /><ParteFactura titulo={t("Proveedor")} facturacion={facturacionProfesional} perfil={profesional} emailFallback={profesional?.email} /></div>
-        <div className="rounded-xl bg-muted/40 p-4"><p className="text-sm text-muted-foreground">{t("Precio acordado del servicio")}</p><p className="text-2xl font-semibold">{formatearEuros(Number(trabajo.precio_acordado), idioma)}</p><p className="mt-2 text-sm text-muted-foreground">{t("Cada etapa se paga antes de comenzar y se liquida tras aprobar su entrega. Los hitos pendientes todavía no se han cobrado.")}</p></div>
+        <div className="rounded-xl bg-muted/40 p-4"><p className="text-sm text-muted-foreground">{t("Precio acordado del servicio")}</p><p className="text-2xl font-semibold">{formatearEuros(Number(trabajo.precio_acordado), idioma)}</p><p className="mt-2 text-sm text-muted-foreground">{cancelado ? t("Contrato cancelado. No hay que aportar dinero para los hitos pendientes.") : t("Cada etapa se paga antes de comenzar y se liquida tras aprobar su entrega. Los hitos pendientes todavía no se han cobrado.")}</p></div>
         <ol className="space-y-4">
           {datos.hitos.map((hito: any) => {
-            const pagos = datos.escrows.filter((pago: any) => pago.hito_id === hito.id && pago.fecha_retencion)
-            const pago = pagos[0]
+            const pago = datos.escrows.find((pago: any) => pago.hito_id === hito.id && pago.fecha_retencion)
+            // El cierre del contrato no anula los cobros ni los reembolsos de otros hitos.
+            const sinCobro = !pago && (cancelado || hito.estado === "cancelado")
             const liquidado = pago?.liquidacion_estado === "completada"
             const comisionClienteHito = pago ? Number(pago.comision_cliente) : Number(hito.comision_cliente_centimos) / 100
             const comisionProveedorHito = pago ? Number(pago.comision_proveedor) : Number(hito.comision_proveedor_centimos) / 100
             return <li key={hito.id} className="break-inside-avoid rounded-xl border p-4">
-              <div className="flex flex-wrap justify-between gap-2"><h2 className="font-semibold">{hito.orden}. {hito.titulo}</h2><span className="text-sm text-muted-foreground">{t(estados[hito.estado] || hito.estado)}</span></div>
+              <div className="flex flex-wrap justify-between gap-2"><h2 className="font-semibold">{hito.orden}. {hito.titulo}</h2><span className="text-sm text-muted-foreground">{sinCobro ? t("Cancelado sin pago") : t(estados[hito.estado] || hito.estado)}</span></div>
               <p className="mt-2 text-sm">{hito.criterio_aceptacion}</p><p className="mt-1 text-xs text-muted-foreground">{t("Fecha prevista")}: {formatearFechaLarga(hito.fecha_limite, idioma)}</p>
               <dl className="mt-4 space-y-2 text-sm"><div className="flex justify-between gap-4"><dt>{t("Servicio")}</dt><dd>{formatearEuros(hito.importe_centimos / 100, idioma)}</dd></div>
-                {mostrarCliente && <><div className="flex justify-between gap-4"><dt>{t("Gastos Diime del cliente (IVA incluido)")}</dt><dd>{formatearEuros(comisionClienteHito, idioma)}</dd></div><div className="flex justify-between gap-4 font-medium"><dt>{t(pago ? "Importe cobrado" : "Total pendiente de aportar")}</dt><dd>{formatearEuros(pago ? Number(pago.monto) : hito.importe_centimos / 100 + comisionClienteHito, idioma)}</dd></div></>}
-                {mostrarProveedor && <><div className="flex justify-between gap-4"><dt>{t("Gastos Diime del proveedor (IVA incluido)")}</dt><dd>{formatearEuros(comisionProveedorHito, idioma)}</dd></div><div className="flex justify-between gap-4 font-medium"><dt>{t(liquidado ? "Neto liquidado al proveedor" : "Neto previsto del proveedor")}</dt><dd>{formatearEuros(pago ? Number(pago.pago_neto_proveedor) : hito.importe_centimos / 100 - comisionProveedorHito, idioma)}</dd></div></>}
+                {mostrarCliente && !sinCobro && <><div className="flex justify-between gap-4"><dt>{t("Gastos Diime del cliente (IVA incluido)")}</dt><dd>{formatearEuros(comisionClienteHito, idioma)}</dd></div><div className="flex justify-between gap-4 font-medium"><dt>{t(pago ? "Importe cobrado" : "Total pendiente de aportar")}</dt><dd>{formatearEuros(pago ? Number(pago.monto) : hito.importe_centimos / 100 + comisionClienteHito, idioma)}</dd></div></>}
+                {mostrarProveedor && !sinCobro && <><div className="flex justify-between gap-4"><dt>{t("Gastos Diime del proveedor (IVA incluido)")}</dt><dd>{formatearEuros(comisionProveedorHito, idioma)}</dd></div><div className="flex justify-between gap-4 font-medium"><dt>{t(liquidado ? "Neto liquidado al proveedor" : "Neto previsto del proveedor")}</dt><dd>{formatearEuros(pago ? Number(pago.pago_neto_proveedor) : hito.importe_centimos / 100 - comisionProveedorHito, idioma)}</dd></div></>}
                 {Number(pago?.monto_reembolsado) > 0 && <div className="flex justify-between gap-4"><dt>{t(liquidado ? "Reembolso registrado" : "Reembolso pendiente de confirmación")}</dt><dd>{formatearEuros(Number(pago.monto_reembolsado), idioma)}</dd></div>}
               </dl>
               {pago && <p className="mt-3 break-all text-xs text-muted-foreground">{t("Pago")} {pago.id} · {formatearFechaLarga(pago.fecha_retencion, idioma)}{pago.stripe_transfer_id ? ` · ${t("Transferencia a la cuenta Stripe del proveedor registrada")}` : ""}</p>}
-              {mostrarCliente && <div className="mt-3"><DetalleIvaDiime importe={comisionClienteHito} titulo={t("IVA de los gastos del cliente")} previsto={!pago} /></div>}
-              {mostrarProveedor && <div className="mt-3"><DetalleIvaDiime importe={comisionProveedorHito} titulo={t("IVA de los gastos del proveedor")} previsto={!pago} liquidacionPendiente={Boolean(pago && !liquidado)} /></div>}
+              {mostrarCliente && !sinCobro && <div className="mt-3"><DetalleIvaDiime importe={comisionClienteHito} titulo={t("IVA de los gastos del cliente")} previsto={!pago} /></div>}
+              {mostrarProveedor && !sinCobro && <div className="mt-3"><DetalleIvaDiime importe={comisionProveedorHito} titulo={t("IVA de los gastos del proveedor")} previsto={!pago} liquidacionPendiente={Boolean(pago && !liquidado)} /></div>}
             </li>
           })}
         </ol>
@@ -211,7 +213,12 @@ export default async function FacturaPage({
       </article>
     </main>
   }
-  const tituloDocumento = contratado ? t("Justificante de pago y desglose fiscal") : t("Propuesta y términos")
+  // Un intento de Checkout cancelado puede dejar un escrow sin cobro. En cambio,
+  // un pago tardío reembolsado conserva su justificante aunque el trabajo se cancelara.
+  const canceladoSinPago = cancelado && !contratado
+  const tituloDocumento = canceladoSinPago
+    ? t("Contratación cancelada sin pago")
+    : contratado ? t("Justificante de pago y desglose fiscal") : t("Propuesta y términos")
   const { comisionCliente, totalCliente } = calcularTotalCliente(trabajo.precio_acordado || 0)
   const baseOriginal = Number(escrow?.monto_base ?? trabajo.precio_acordado ?? 0)
   const liquidacionProveedorActual = calcularPagoProveedor(baseOriginal)
@@ -269,7 +276,7 @@ export default async function FacturaPage({
   const anio = new Date(escrow?.fecha_retencion || trabajo.created_at).getFullYear()
   const numero = `${contratado ? "JUST" : "PROP"}-${anio}-${String(trabajo.id).slice(0, 8).toUpperCase()}`
   const fechaEmision = escrow?.fecha_retencion || trabajo.created_at
-  const calendarioCondicionadoAlPago = !contratado && !["cancelado", "rechazado"].includes(trabajo.estado)
+  const calendarioCondicionadoAlPago = !contratado && !cancelado
   const plazo = oferta?.tiempo_estimado
     ? t(calendarioCondicionadoAlPago ? "{cantidad} {unidad} desde la confirmación del pago" : "{cantidad} {unidad} desde el inicio del trabajo", { cantidad: oferta.tiempo_estimado, unidad: t(oferta.unidad_tiempo || "días") })
     : t("Según lo acordado entre las partes")
@@ -310,7 +317,7 @@ export default async function FacturaPage({
             )}
             <p className="text-sm font-medium mt-1">
               {t("Estado del pago:")}{" "}
-              {contracargo ? t("Pago devuelto por contracargo bancario") : escrow?.estado ? t(ETIQUETA_ESTADO_PAGO[escrow.estado] || escrow.estado) : t("Pendiente de pago")}
+              {canceladoSinPago ? t("Cancelado sin pago") : contracargo ? t("Pago devuelto por contracargo bancario") : escrow?.estado ? t(ETIQUETA_ESTADO_PAGO[escrow.estado] || escrow.estado) : t("Pendiente de pago")}
             </p>
           </div>
           <div className="text-right">
@@ -320,7 +327,7 @@ export default async function FacturaPage({
           </div>
         </div>
 
-        {escrow?.liquidacion_estado === "error" && <div role="alert" className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-sm">
+        {!canceladoSinPago && escrow?.liquidacion_estado === "error" && <div role="alert" className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-sm">
           <p className="font-medium">{t("La liquidación necesita atención")}</p>
           <p>{t("Contacta con Diime para revisar la liquidación pendiente.")}</p>
         </div>}
@@ -418,18 +425,18 @@ export default async function FacturaPage({
             y su total solo los ve el cliente (y un admin); el profesional ve
             su liquidación, nunca lo que Diime cobra al cliente. */}
         <section className="text-sm">
-          <h2 className="font-semibold text-base mb-3">{t("Importe")}</h2>
+          <h2 className="font-semibold text-base mb-3">{canceladoSinPago ? t("Precio acordado del servicio") : t("Importe")}</h2>
           <div className="rounded-lg border divide-y">
             <div className="grid grid-cols-[1fr_auto] gap-4 px-4 py-2.5">
               <div>
                 <p className="font-medium">{trabajo.titulo}</p>
                 <p className="text-muted-foreground text-xs mt-0.5">
-                  {contratado ? t("Servicio profesional contratado") : t("Servicio pendiente de pago")} {" "}{t("· Precio final indicado por el proveedor · Ref. TRB-")}{String(trabajo.id).slice(0, 8).toUpperCase()}
+                  {canceladoSinPago ? t("Cancelado sin pago") : contratado ? t("Servicio profesional contratado") : t("Servicio pendiente de pago")} {" "}{t("· Precio final indicado por el proveedor · Ref. TRB-")}{String(trabajo.id).slice(0, 8).toUpperCase()}
                 </p>
               </div>
               <span className="font-medium">{formatearEuros(baseOriginal, idioma)}</span>
             </div>
-            {mostrarCliente && (
+            {mostrarCliente && !canceladoSinPago && (
               <>
                 <div className="grid grid-cols-[1fr_auto] gap-4 px-4 py-2.5">
                   <span>
@@ -475,7 +482,7 @@ export default async function FacturaPage({
         </section>
 
         {/* Liquidación del profesional: solo la ve el profesional (y un admin). */}
-        {mostrarProveedor && (
+        {mostrarProveedor && !canceladoSinPago && (
           <section className="text-sm">
             <h2 className="font-semibold text-base mb-3">{contracargo?.revertido ? t("Liquidación original del profesional") : t("Liquidación del profesional")}</h2>
             <div className="rounded-lg border divide-y">
@@ -520,7 +527,7 @@ export default async function FacturaPage({
             )}
           </section>
         )}
-        {mostrarCliente && !contracargo && reembolsoCliente > 0 && (
+        {mostrarCliente && !canceladoSinPago && !contracargo && reembolsoCliente > 0 && (
           <div className="rounded-lg border border-blue-500/30 bg-blue-500/5 p-3 text-xs text-muted-foreground">
             {reembolsoPendiente ? t("Reembolso al cliente pendiente de confirmación:") : t("Reembolsado al cliente:")}{" "}{formatearEuros(reembolsoCliente, idioma)}{escrow.fecha_reembolso ? ` ${t("el {fecha}", { fecha: formatearFechaLarga(escrow.fecha_reembolso, idioma) })}` : ""}.
             {reembolsoIntegro && (
@@ -535,7 +542,7 @@ export default async function FacturaPage({
           </div>
         )}
 
-        <section className="rounded-lg border border-primary/20 bg-primary/5 p-4 text-sm space-y-2">
+        {!canceladoSinPago && <section className="rounded-lg border border-primary/20 bg-primary/5 p-4 text-sm space-y-2">
           <h2 className="font-semibold text-base">{t("Responsabilidades fiscales")}</h2>
           <p className="text-muted-foreground">
             <span className="font-medium text-foreground">{t("Servicios de Diime:")}{" "}</span>
@@ -546,10 +553,10 @@ export default async function FacturaPage({
             {t("el proveedor es quien presta el servicio y quien debe determinar su tratamiento fiscal, emitir la factura al cliente y declarar e ingresar el IVA cuando corresponda. Diime no emite esa factura ni declara el IVA del proveedor.")}</p>
           <p className="text-xs text-muted-foreground">
             {t("Este documento acredita la contratación, el pago y la liquidación, pero no sustituye las facturas fiscales que deban emitir Diime y el proveedor por sus respectivos servicios.")}</p>
-        </section>
+        </section>}
 
         {/* Términos y condiciones del servicio (antes en un contrato aparte) */}
-        <section className="text-sm space-y-2 border-t pt-6">
+        {!canceladoSinPago && <section className="text-sm space-y-2 border-t pt-6">
           <h2 className="font-semibold text-base">{t("Términos y condiciones")}</h2>
           <ul className="list-disc pl-5 space-y-1.5 text-muted-foreground">
             <li>
@@ -573,10 +580,12 @@ export default async function FacturaPage({
             <li>
               {t("La resolución de disputas por parte de Diime es una mediación privada entre las partes y no impide ni sustituye cualquier otra acción legal que cada parte pueda emprender por su cuenta.")}</li>
           </ul>
-        </section>
+        </section>}
 
         <p className="text-xs text-muted-foreground border-t pt-4">
-          {contratado
+          {canceladoSinPago
+            ? t("El precio acordado se muestra como referencia. No se ha cobrado al cliente ni hay importes pendientes de pago o de transferencia.")
+            : contratado
             ? t("Justificante generado automáticamente por Diime (diime.es) como plataforma intermediaria del pago protegido. Recoge el servicio contratado, los importes, los términos, el reembolso y la liquidación cuando corresponden. La transferencia al profesional se ejecuta tras la confirmación o resolución.")
             : t("Documento informativo generado por Diime (diime.es). Recoge la propuesta aceptada, los importes previstos y sus términos, pero la contratación queda pendiente hasta que el cliente complete el pago protegido.")}
         </p>
