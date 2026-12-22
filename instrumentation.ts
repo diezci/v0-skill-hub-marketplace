@@ -1,4 +1,4 @@
-import { validarEntornoQA, verificarStripeQA } from "./lib/qa-privada.mjs"
+import { validarEntornoQA, verificarStripeQA, verificarAuthQA, sitioQA } from "./lib/qa-privada.mjs"
 
 export async function register() {
   if (process.env.NEXT_RUNTIME !== "nodejs") return
@@ -18,5 +18,6 @@ export async function register() {
   if (build === "stripe-test") {
     const { stripe } = await import("./lib/stripe")
     await verificarStripeQA(stripe)
+    if (publicConfig.NEXT_PUBLIC_SITE_URL === sitioQA) await verificarAuthQA(process.env, fetch)
   }
 }

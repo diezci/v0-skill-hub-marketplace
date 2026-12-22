@@ -8,15 +8,31 @@ import { act } from "./local.mjs"
 export async function comprobarPerfil(profesional) {
   const { id } = JSON.parse(readFileSync(".build/qa-privada/docker.json", "utf8"))
   assert.match(id, /^[a-f0-9]{32}$/)
-  const docker = (...args) => execFileSync("docker", ["--host=unix:///var/run/docker.sock", ...args],
-    { timeout: 10000, encoding: "utf8" }).trim()
-  const gateway = docker("ps", "--no-trunc", "--filter", "name=^/diime-qa-gateway$",
-    "--filter", "label=es.diime.qa.ejecucion=" + id, "--format", "{{.ID}}")
+  const docker = (...args) =>
+    execFileSync("docker", ["--host=unix:///var/run/docker.sock", ...args], {
+      timeout: 10000,
+      encoding: "utf8",
+    }).trim()
+  const gateway = docker(
+    "ps",
+    "--no-trunc",
+    "--filter",
+    "name=^/diime-qa-gateway$",
+    "--filter",
+    "label=es.diime.qa.ejecucion=" + id,
+    "--format",
+    "{{.ID}}",
+  )
   assert.match(gateway, /^[a-f0-9]{64}$/)
   const formulario = {
-    solicitud_id: randomUUID(), precio: 120, tiempo_estimado: 3, unidad_tiempo: "dias",
+    solicitud_id: randomUUID(),
+    precio: 120,
+    tiempo_estimado: 3,
+    unidad_tiempo: "dias",
     descripcion: "La propuesta incluye materiales, el servicio de instalación y la prueba final.",
-    acepta_gastos: true, modalidad_pago: "unico", plan_hitos: [],
+    acepta_gastos: true,
+    modalidad_pago: "unico",
+    plan_hitos: [],
   }
   const intentar = () => act(profesional, "crearOferta", [formulario], "/demandas")
   assert.match((await intentar()).error, /demanda ya no está disponible/)

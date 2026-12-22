@@ -170,3 +170,21 @@ test("Una dirección externa no alcanza Auth en el sitio aislado", async () => {
   assert.match(res.error, /@example\.test/)
   assert.equal(lecturas, 0)
 })
+
+test("El arranque alojado bloquea el correo externo, la autenticación social y las bases con perfiles ajenos", async () => {
+  const { verificarAuthQA } = await import("../lib/qa-privada.mjs")
+  const config = { external: { email: true, google: false }, mailer_autoconfirm: true, disable_signup: false }
+  const transporte = (settings, profiles) => async (url, opts) => {
+    assert.equal(opts.redirect, "error")
+    assert.equal(new URL(url).origin, qa.NEXT_PUBLIC_SUPABASE_URL)
+    assert.equal(opts.method, "GET")
+    return Response.json(url.endsWith("/auth/v1/settings") ? settings : profiles)
+  }
+  await verificarAuthQA(qa, transporte(config, []))
+  await assert.rejects(verificarAuthQA(qa, transporte({ ...config, mailer_autoconfirm: false }, [])))
+  await assert.rejects(verificarAuthQA(qa, transporte({ ...config, external: { email: true, google: true } }, [])))
+  await assert.rejects(verificarAuthQA(qa, transporte(config, [{ id: "existing" }])))
+  assert.throws(() =>
+    validarEntornoQA({ ...qa, VERCEL_PROJECT_ID: "prj_fEPKsUjYeaBo6FzRM6M13dIGgwB4" }, "stripe-test"),
+  )
+})

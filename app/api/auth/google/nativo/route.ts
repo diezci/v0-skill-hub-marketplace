@@ -1,6 +1,7 @@
 import { AUTH_DEEP_LINK } from "@/lib/auth-native"
 
 export async function POST(request: Request) {
+  if (process.env.DIIME_PRIVATE_QA && process.env.DIIME_PRIVATE_QA !== "off") return new Response(null, { status: 404 })
   const contentType = request.headers.get("content-type")?.split(";", 1)[0].trim()
   if (contentType !== "application/json") return new Response(null, { status: 415 })
 

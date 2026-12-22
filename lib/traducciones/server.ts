@@ -1,4 +1,6 @@
 export const EN_SERVER: Record<string, string> = {
+  "El envío de correos está desactivado en pruebas privadas.": "Email delivery is disabled during private tests.",
+  "Utiliza el acceso de prueba con correo y contraseña.": "Use a test email and password to sign in.",
   "El usuario reportado no participa en el trabajo seleccionado": "The reported user does not participate in the selected job",
   "La incidencia no existe.": "The report does not exist.",
   "Solo puedes asociar una incidencia a un trabajo en el que participas": "You can only link a report to a job you participate in",

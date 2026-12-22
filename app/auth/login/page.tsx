@@ -114,6 +114,10 @@ export default function LoginPage() {
 
   const reenviarConfirmacion = async () => {
     if (reenviando || !correoPendiente) return
+    if (process.env.DIIME_QA_BUILD === "stripe-test" || process.env.DIIME_QA_BUILD === "simulator") {
+      setError("El envío de correos está desactivado en pruebas privadas.")
+      return
+    }
     setReenviando(true)
     setCorreoReenviado(false)
     setError(null)
