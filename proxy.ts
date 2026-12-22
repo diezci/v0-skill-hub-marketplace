@@ -1,11 +1,26 @@
 import { updateSession } from "@/lib/supabase/middleware"
-import type { NextRequest } from "next/server"
+import { accesoQA } from "@/lib/acceso-qa.mjs"
+import { NextResponse, type NextRequest } from "next/server"
 
-// Next 16 sustituye la convención "middleware" por "proxy": el fichero debe
-// llamarse proxy.ts y exportar `proxy`. El comportamiento es el mismo, seguimos
-// refrescando la sesión de Supabase en cada petición.
 export async function proxy(request: NextRequest) {
-  return await updateSession(request)
+  const path = request.nextUrl.pathname
+  const headers = request.headers
+  const acceso = accesoQA(process.env, headers.get("host"), headers.get("authorization"), request.method, path)
+  if (acceso === "deny") return new NextResponse(null, { status: 404 })
+  if (acceso === "login") {
+    return new NextResponse(null, {
+      status: 401,
+      headers: { "WWW-Authenticate": 'Basic realm="Diime QA"', "Cache-Control": "private, no-store" },
+    })
+  }
+  if (acceso === "webhook") return NextResponse.next()
+  const response = await updateSession(request)
+  if (process.env.DIIME_PRIVATE_QA && process.env.DIIME_PRIVATE_QA !== "off") {
+    response.headers.set("Cache-Control", "private, no-store")
+    response.headers.set("X-Robots-Tag", "noindex, nofollow")
+    response.headers.set("Referrer-Policy", "no-referrer")
+  }
+  return response
 }
 
 export const config = {

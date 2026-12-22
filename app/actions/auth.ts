@@ -52,6 +52,9 @@ export async function registrarUsuario(formData: {
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(texto(formData.email))) {
     return { error: await textoServidor("Email inválido") }
   }
+  if (process.env.DIIME_PRIVATE_QA && process.env.DIIME_PRIVATE_QA !== "off" && !/^[^@\s]+@example\.test$/i.test(texto(formData.email))) {
+    return { error: "Usa una dirección ficticia de @example.test en el entorno de pruebas." }
+  }
   if (typeof formData.password !== "string" || formData.password.length < 6) {
     return { error: await textoServidor("La contraseña debe tener al menos 6 caracteres") }
   }
@@ -196,6 +199,9 @@ export async function registrarUsuario(formData: {
 }
 
 export async function resetPassword(email: string) {
+  if (process.env.DIIME_PRIVATE_QA && process.env.DIIME_PRIVATE_QA !== "off") {
+    return { error: await textoServidor("El envío de correos está desactivado en pruebas privadas.") }
+  }
   const supabase = await createClient()
   if (!supabase) return { error: await textoServidor("No se pudo conectar con la base de datos") }
 
@@ -260,6 +266,9 @@ export async function confirmarMayoriaEdad() {
 }
 
 export async function signInWithGoogle() {
+  if (process.env.DIIME_PRIVATE_QA && process.env.DIIME_PRIVATE_QA !== "off") {
+    return { error: await textoServidor("Utiliza el acceso de prueba con correo y contraseña.") }
+  }
   const supabase = await createClient()
   if (!supabase) return { error: await textoServidor("No se pudo conectar con la base de datos") }
 
@@ -400,6 +409,9 @@ export async function obtenerEmpresa() {
 }
 
 export async function loginConGoogle() {
+  if (process.env.DIIME_PRIVATE_QA && process.env.DIIME_PRIVATE_QA !== "off") {
+    return { error: await textoServidor("Utiliza el acceso de prueba con correo y contraseña.") }
+  }
   const supabase = await createClient()
   if (!supabase) return { error: await textoServidor("No se pudo conectar con la base de datos") }
 

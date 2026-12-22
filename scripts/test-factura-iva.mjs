@@ -49,6 +49,45 @@ await test('Prepared but unpaid checkout keeps its recorded fee and labels it es
  const datos=datosFactura({rol:'proveedor',pagado:false});datos.escrow={monto:110,monto_base:100,comision_cliente:10,comision_proveedor:5,pago_neto_proveedor:95,estado:'pendiente',fecha_retencion:null}
  const tree=await renderFactura({datos});importes(bloques(tree)[0],4.13,.87,5);assert.match(texto(tree),/Desglose previsto/);assert.match(texto(tree),/Neto previsto para el profesional95,00/)
 })
+await test('Cancellation before payment leaves the agreed price but no debt, estimated VAT or transfer', async () => {
+  for (const rol of ['cliente', 'proveedor', 'admin']) {
+    for (const estado of [null, 'pendiente', 'cancelado']) {
+      const datos = datosFactura({ rol, pagado: false })
+      Object.assign(datos.trabajo, { estado: 'cancelado', precio_acordado: 526 })
+      if (estado) datos.escrow = { estado, fecha_retencion: null, monto_base: 526, monto: 578.6, comision_cliente: 52.6 }
+      const tree = await renderFactura({ datos })
+      const text = texto(tree)
+      assert.match(text, /Contratación cancelada sin pago/)
+      assert.match(text, /Estado del pago: Cancelado sin pago/)
+      assert.match(text, /Precio acordado del servicio.*526,00/)
+      assert.match(text, /No se ha cobrado al cliente/)
+      assert.doesNotMatch(text, /pendiente de pago|578,60|Neto previsto|Liquidación del profesional|acredita la contratación|El importe abonado/i)
+      assert.equal(bloques(tree).length, 0)
+    }
+  }
+  const datos = datosFactura({ pagado: false })
+  datos.trabajo.estado = 'cancelado'
+  const text = texto(await renderFactura({ datos, idioma: 'en' }))
+  assert.match(text, /Cancelled without payment/)
+  assert.match(text, /no payment or transfer is due/)
+})
+await test('A captured late payment on a cancelled job retains its full refund and zero provider net', async () => {
+  for (const rol of ['cliente', 'proveedor']) {
+    const datos = datosFactura({ rol, escrow: { estado: 'reembolsado', monto_reembolsado: 110,
+      comision_cliente_retenida: 0, pago_neto_proveedor: 0, comision_proveedor: 0, monto_bruto_proveedor: 0,
+      liquidacion_contexto: { tipo: 'pago_tardio' } } })
+    datos.trabajo.estado = 'cancelado'
+    const text = texto(await renderFactura({ datos }))
+    assert.doesNotMatch(text, /Cancelado sin pago|No se ha cobrado al cliente/)
+    assert.match(text, /Estado del pago: Reembolsado al cliente/)
+    if (rol === 'cliente') {
+      assert.match(text, /Reembolso íntegro del pago−110,00/)
+      assert.match(text, /Coste final tras la resolución0,00/)
+    } else {
+      assert.match(text, /Neto a percibir por el profesional0,00/)
+    }
+  }
+})
 await test('Known provider fee remains available independently of an unknown settlement net',async()=>{
  const tree=await renderFactura({rol:'proveedor',escrow:{comision_proveedor:5,pago_neto_proveedor:null}});importes(bloques(tree)[0],4.13,.87,5);assert.match(texto(tree),/Neto a percibir por el profesionalNo consta/)
 })

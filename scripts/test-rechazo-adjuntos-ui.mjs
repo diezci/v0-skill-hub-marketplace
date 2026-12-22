@@ -83,6 +83,33 @@ function personal(options = {}) {
 }
 const rejectionButton = f => f.render().nodes.find(node => node.type === "Button" && text(node) === "Rechazar y abrir disputa")
 
+function deliveryInHistory(job) {
+  const solicitud = { id: "request", estado: "completada", created_at: "2026-11-06", trabajo: job }
+  const fixture = personal({ initial: { solicitudes: [solicitud], activeTab: "historial" } })
+  const history = fixture.render().nodes.find(node => node.type === "TabsContent" && node.props.value === "historial")
+  const delivery = walk(history).find(node => node.type?.name === "EntregaSolicitud")
+  assert.ok(delivery, "Missing delivery in the client's history")
+  return delivery.type(delivery.props)
+}
+
+test("the reviewed client card retains the delivery message and its attachments", () => {
+  const card = deliveryInHistory({
+    id: "job", estado: "completado", review_cliente_id: "review",
+    mensaje_entrega: "Servicio terminado.", archivos_entrega: [fileUrl],
+  })
+  assert.match(text(card), /Servicio terminado\./)
+  assert.deepEqual(walk(card).find(node => node.type === "AdjuntosLista").props.archivos, [fileUrl])
+})
+
+test("a completed delivery with files and no custom note has no stale confirmation prompt", () => {
+  const card = deliveryInHistory({
+    id: "job", estado: "completado", archivos_entrega: [fileUrl],
+    mensaje_entrega: "El trabajo ha sido entregado y está pendiente de confirmación del cliente.",
+  })
+  assert.doesNotMatch(text(card), /pendiente de confirmación/)
+  assert.deepEqual(walk(card).find(node => node.type === "AdjuntosLista").props.archivos, [fileUrl])
+})
+
 test("personal rejection sends attached file URLs with the reason and clears the draft after success", async () => {
   const f = personal()
   await rejectionButton(f).props.onClick()

@@ -828,9 +828,7 @@ export async function obtenerSolicitudesPorUsuario() {
         `)
         .eq("solicitud_id", solicitud.id)
 
-      if (ofertasError) {
-        return { ...solicitud, ofertas: [] }
-      }
+      if (ofertasError) return null
 
       const empresasOfertas = await identidadesEmpresas(supabase, (ofertas || []).map((o: any) => o.empresa_id))
 
@@ -913,23 +911,32 @@ export async function obtenerSolicitudesPorUsuario() {
           .eq("id", trabajoRow.profesional_id)
           .maybeSingle()
 
-        const { data: actualizaciones } = await supabase
+        const { data: actualizaciones, error: errorActualizaciones } = await supabase
           .from("actualizaciones_trabajo")
-          .select("mensaje, progreso, created_at")
+          .select("id, tipo, hito_id, mensaje, archivos, progreso, created_at")
           .eq("trabajo_id", trabajoRow.id)
-          .order("created_at", { ascending: true })
+          .order("created_at", { ascending: false })
+          .order("id", { ascending: false })
+        if (errorActualizaciones) return null
+
+        // El mensaje y sus archivos pertenecen a la misma entrega, incluso
+        // después de resolver una disputa. Cada hito lleva su propia entrega.
+        const entrega = actualizaciones?.find(a => a.tipo === "entrega" && !a.hito_id)
 
         // Defensa adicional durante despliegues escalonados: nunca serializar
         // el antiguo campo privado en la respuesta destinada al cliente.
         const { notas_privadas_proveedor: _notasPrivadas, transacciones_escrow: _resumenPagos, ...trabajoCompartido } = trabajoRow
         trabajo = {
           ...trabajoCompartido,
+          mensaje_entrega: entrega?.mensaje ?? null,
+          archivos_entrega: entrega?.archivos ?? [],
           escrow: escrow ? { id: escrow.id, estado: escrow.estado, monto: escrow.monto, liquidacion_estado: escrow.liquidacion_estado, confirmacion_en_curso: escrow.liquidacion_contexto?.tipo === "confirmacion" } : null,
           oferta: ofertaTrabajo || null,
           profesional: profProfile
             ? { ...profProfile, rating: profDatos?.rating_promedio ?? null }
             : null,
-          actualizaciones: (actualizaciones || []).map((a: any) => ({
+          // La entrega destacada ya se muestra en su propio bloque.
+          actualizaciones: (actualizaciones || []).filter(a => a !== entrega).reverse().map(a => ({
             fecha: a.created_at,
             mensaje: a.mensaje,
             progreso: a.progreso,
@@ -949,5 +956,7 @@ export async function obtenerSolicitudesPorUsuario() {
     }),
   )
 
+  // El sondeo conserva la última lectura completa si falla parte del historial.
+  if (dataWithOfertas.includes(null)) return { error: await textoServidor("No se pudo cargar el historial. Inténtalo de nuevo.") }
   return { data: dataWithOfertas }
 }

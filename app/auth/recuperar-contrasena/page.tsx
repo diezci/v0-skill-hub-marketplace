@@ -22,6 +22,10 @@ export default function RecuperarContrasenaPage() {
 
   const handleResetPassword = async (e: React.FormEvent) => {
     e.preventDefault()
+    if (process.env.DIIME_QA_BUILD === "stripe-test" || process.env.DIIME_QA_BUILD === "simulator") {
+      setError("El envío de correos está desactivado en pruebas privadas.")
+      return
+    }
     const supabase = createClient()
     setIsLoading(true)
     setError(null)

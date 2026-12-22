@@ -72,10 +72,32 @@ function configResuelta(resolucion: string | null, soyCliente: boolean) {
   }
 }
 
+// Una mediación sin escrow resuelve si continúa el contrato. El estado actual
+// del trabajo puede incluir cobros posteriores que no fueron parte del fallo.
+function mediacionSinFondos(d: { origen: string; escrow_id: string | null; estado_trabajo_previo: string | null }) {
+  if (d.origen !== "usuario" || d.escrow_id !== null) return null
+  if (d.estado_trabajo_previo === "en_progreso") return "entre_hitos"
+  if (d.estado_trabajo_previo === "pendiente_pago") return "antes_del_pago"
+  return "sin_historial"
+}
+
 // Cómo se le explica el desenlace a cada rol: el mismo fallo se lee distinto
 // según seas el cliente o el profesional.
-function textoResolucion(resolucion: string | null, soyCliente: boolean): string {
+function textoResolucion(resolucion: string | null, soyCliente: boolean, sinFondos: ReturnType<typeof mediacionSinFondos> = null): string {
   if (resolucion === "cierre_bancario") return "El banco devolvió el cargo íntegro. La mediación se ha cerrado sin movimientos adicionales ni una decisión comercial a favor de ninguna parte."
+  if (sinFondos === "sin_historial" || (sinFondos && resolucion !== "cliente" && resolucion !== "proveedor")) {
+    return "Resuelta por el equipo de Diime."
+  }
+  if (sinFondos === "entre_hitos") {
+    return resolucion === "cliente"
+      ? "La mediación canceló los hitos pendientes sin modificar los pagos anteriores."
+      : "La mediación mantuvo los hitos pendientes sin modificar los pagos anteriores."
+  }
+  if (sinFondos === "antes_del_pago") {
+    return resolucion === "cliente"
+      ? "La mediación canceló la contratación antes del pago. La decisión no movió dinero."
+      : "Al resolverse la mediación, la contratación quedó pendiente de pago. La decisión no movió dinero."
+  }
   if (resolucion === "cliente") {
     return soyCliente
       ? "Resuelta a tu favor: se te ha reembolsado el importe."
@@ -255,6 +277,13 @@ export default function MisDisputas({
                 <p className="text-xs font-medium text-muted-foreground mb-0.5">{t("Motivo")}</p>
                 <p className="text-sm text-muted-foreground">{d.motivo}</p>
               </div>
+              {d.estado === "abierta" && !esContracargo && (
+                <p className="text-sm text-muted-foreground">
+                  {mediacionSinFondos(d)
+                    ? t("Esta mediación no afecta a ningún pago confirmado.")
+                    : t("El pago sigue confirmado y la transferencia está bloqueada durante la revisión.")}
+                </p>
+              )}
               {esContracargo && <div className="rounded-lg border bg-muted/20 p-3 text-sm space-y-1">
                 <p>{t("Resultado bancario")}: {d.stripe_disputa_estado === "won" ? t("Ganado") : d.stripe_disputa_estado === "lost" ? t("Perdido") : t("Pendiente de cierre")}</p>
                 {d.stripe_disputa_plazo && <p>{t("Plazo para aportar pruebas")}: {formatFecha(d.stripe_disputa_plazo)}</p>}
@@ -284,7 +313,7 @@ export default function MisDisputas({
               {d.estado === "resuelta" && "caja" in estado && "tituloCaja" in estado && (
                 <div className={`rounded-lg border p-3 ${estado.caja}`}>
                   <p className={`text-xs font-medium mb-0.5 ${estado.tituloCaja}`}>{t(d.resolucion === "cierre_bancario" ? "Cierre de mediación" : "Decisión del equipo de Diime")}</p>
-                  <p className="text-sm text-muted-foreground">{t(textoResolucion(d.resolucion, soyCliente))}</p>
+                  <p className="text-sm text-muted-foreground">{t(textoResolucion(d.resolucion, soyCliente, mediacionSinFondos(d)))}</p>
                   {d.resultado && (
                     <p className="text-sm text-muted-foreground mt-1">
                       <span className="font-medium text-foreground">{t("Motivo:")}{" "}</span>
@@ -340,7 +369,9 @@ export default function MisDisputas({
       {mediacionesAbiertas > 0 && (
         <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-sm text-muted-foreground flex items-start gap-2">
           <Scale className="h-4 w-4 text-amber-600 mt-0.5 shrink-0" />
-          <span>{t(mediacionesAbiertas === 1 ? "Tienes {count} disputa en revisión. Mientras dure, el pago sigue confirmado y la transferencia bloqueada. Puedes aportar pruebas en el chat del trabajo." : "Tienes {count} disputas en revisión. Mientras duren, el pago sigue confirmado y la transferencia bloqueada. Puedes aportar pruebas en el chat del trabajo.", { count: mediacionesAbiertas })}</span>
+          <span>{t(mediacionesAbiertas === 1
+            ? "Tienes {count} disputa en revisión. Puedes aportar pruebas en el chat del trabajo."
+            : "Tienes {count} disputas en revisión. Puedes aportar pruebas en el chat del trabajo.", { count: mediacionesAbiertas })}</span>
         </div>
       )}
 
@@ -365,7 +396,11 @@ export default function MisDisputas({
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>{t("¿Retirar la disputa?")}</AlertDialogTitle>
-            <AlertDialogDescription>{t("El equipo de Diime dejará de revisarla y el trabajo continuará donde estaba, con la transferencia pendiente. Si vuelve a hacer falta, podrás abrir una disputa nueva.")}</AlertDialogDescription>
+            <AlertDialogDescription>
+              {!aRetirar || mediacionSinFondos(aRetirar)
+                ? t("Diime dejará de revisar la disputa. El trabajo volverá a su estado anterior sin mover dinero.")
+                : t("El equipo de Diime dejará de revisarla y el trabajo continuará donde estaba, con la transferencia pendiente. Si vuelve a hacer falta, podrás abrir una disputa nueva.")}
+            </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>{t("Cancelar")}</AlertDialogCancel>

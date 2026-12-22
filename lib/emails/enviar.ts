@@ -67,6 +67,7 @@ export async function enviarAvisoPorEmail(params: {
   link?: string | null
 }) {
   try {
+    if (process.env.DIIME_PRIVATE_QA && process.env.DIIME_PRIVATE_QA !== "off") return
     const config = AVISOS_POR_EMAIL[params.tipo]
     if (!config) return
 

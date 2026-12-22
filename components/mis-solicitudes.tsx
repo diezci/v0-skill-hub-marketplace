@@ -85,6 +85,33 @@ export default function MisSolicitudes() {
   return <Suspense fallback={<div className="flex justify-center py-12"><Loader2 className="h-6 w-6 animate-spin" /></div>}><MisSolicitudesContenido /></Suspense>
 }
 
+function EntregaSolicitud({ trabajo, className = "" }: {
+  trabajo?: {
+    modalidad_pago?: string
+    mensaje_entrega?: string | null
+    archivos_entrega?: string[] | null
+  } | null
+  className?: string
+}) {
+  const t = useT()
+  if (!trabajo || trabajo.modalidad_pago === "hitos") return null
+  // La RPC guarda este texto de estado si el profesional no escribió nada.
+  // No debe aparecer como un mensaje suyo tras cerrar el contrato.
+  const mensaje = trabajo.mensaje_entrega === "El trabajo ha sido entregado y está pendiente de confirmación del cliente."
+    ? null : trabajo.mensaje_entrega
+  const archivos = trabajo.archivos_entrega ?? []
+  if (!mensaje && !archivos.length) return null
+  return (
+    <div className={`min-w-0 space-y-2 ${className}`}>
+      {mensaje && <p className="whitespace-pre-wrap break-words text-sm">{mensaje}</p>}
+      {archivos.length > 0 && <>
+        <p className="text-sm font-medium">{t("Archivos de la entrega")}</p>
+        <AdjuntosLista archivos={archivos} />
+      </>}
+    </div>
+  )
+}
+
 function MisSolicitudesContenido() {
   const t = useT()
   const { idioma } = useIdioma()
@@ -1055,12 +1082,7 @@ function MisSolicitudesContenido() {
                       </div>
                     )}
 
-                    {(trabajo?.mensaje_entrega || !!trabajo?.archivos_entrega?.length) && (
-                      <div className="min-w-0 space-y-2 rounded-lg border bg-muted/30 p-4">
-                        {trabajo.mensaje_entrega && <p className="whitespace-pre-wrap break-words text-sm">{trabajo.mensaje_entrega}</p>}
-                        {!!trabajo.archivos_entrega?.length && <><p className="text-sm font-medium">{t("Archivos de la entrega")}</p><AdjuntosLista archivos={trabajo.archivos_entrega} /></>}
-                      </div>
-                    )}
+                    <EntregaSolicitud trabajo={trabajo} className="rounded-lg border bg-muted/30 p-4" />
 
                     {/* Trabajo en disputa: en revisión por el equipo */}
                     {trabajo?.estado === "en_disputa" && (
@@ -1254,12 +1276,7 @@ function MisSolicitudesContenido() {
                             >
                               <FileText className="h-3 w-3 shrink-0" />{" "}{t("Ver justificante y términos")}</EnlaceJustificante>
                           )}
-                          {(solicitud.trabajo?.mensaje_entrega || !!solicitud.trabajo?.archivos_entrega?.length) && (
-                            <div className="mt-3 min-w-0 space-y-2">
-                              {solicitud.trabajo.mensaje_entrega && <p className="whitespace-pre-wrap break-words text-sm">{solicitud.trabajo.mensaje_entrega}</p>}
-                              {!!solicitud.trabajo.archivos_entrega?.length && <><p className="text-sm font-medium">{t("Archivos de la entrega")}</p><AdjuntosLista archivos={solicitud.trabajo.archivos_entrega} /></>}
-                            </div>
-                          )}
+                          <EntregaSolicitud trabajo={solicitud.trabajo} className="mt-3" />
                         </div>
                       </div>
                       <div className="flex w-full items-center justify-between gap-3 border-t border-emerald-500/20 pt-3 sm:w-auto sm:shrink-0 sm:flex-col sm:items-end sm:justify-center sm:border-0 sm:pt-0 sm:text-right">
@@ -1299,6 +1316,7 @@ function MisSolicitudesContenido() {
                     <Badge variant="outline">{t("Cancelado")}</Badge>
                   </div>
                   <p className="text-sm">{formatearPrecioEuros(trabajo.precio_acordado, idioma)}</p>
+                  <EntregaSolicitud trabajo={trabajo} />
                   <AvisoLiquidacionPago escrow={trabajo.transaccion_escrow} parte="cliente" />
                   <div className="flex flex-wrap gap-4 text-sm">
                     <EnlaceJustificante className="inline-flex items-center gap-1 text-primary hover:underline" trabajoId={trabajo.id}><FileText className="h-4 w-4" />{t("Ver justificante y términos")}</EnlaceJustificante>

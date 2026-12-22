@@ -16,7 +16,12 @@ function getStripe(): Stripe {
     if (!key) {
       throw new Error("La clave privada de Stripe no está configurada. Los pagos no están disponibles.")
     }
-    stripeInstance = new Stripe(key)
+    if (process.env.DIIME_PRIVATE_QA && process.env.DIIME_PRIVATE_QA !== "off" && !/^[sr]k_test_/.test(key)) {
+      throw new Error("En pruebas privadas solo se admite Stripe TEST.")
+    }
+    stripeInstance = process.env.DIIME_PRIVATE_QA === "simulator"
+      ? new Stripe(key, { host: "127.0.0.1", port: 3750, protocol: "http", maxNetworkRetries: 0 })
+      : new Stripe(key)
   }
   return stripeInstance
 }

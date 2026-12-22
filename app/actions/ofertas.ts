@@ -77,10 +77,17 @@ export async function crearOferta(formData: {
   )
   if (errorModeracion) return { error: await textoServidor(errorModeracion) }
 
-  const { data: profesional } = await supabase.from("profesionales").select("id").eq("id", user.id).single()
+  const { data: profesional, error: errorPerfil } = await supabase
+    .from("profesionales")
+    .select("id")
+    .eq("id", user.id)
+    .maybeSingle()
 
+  if (errorPerfil) {
+    return { codigo: "ERROR_LECTURA_PERFIL", error: await textoServidor("No se pudo comprobar el perfil. Inténtalo de nuevo.") }
+  }
   if (!profesional) {
-    return { error: await textoServidor("Debes crear un perfil profesional antes de enviar ofertas. Ve a 'Mi Perfil' para configurarlo.") }
+    return { codigo: "SIN_PERFIL_PROFESIONAL", error: await textoServidor("Debes crear un perfil profesional antes de enviar ofertas. Ve a 'Mi Perfil' para configurarlo.") }
   }
 
   // No se puja por la propia demanda: acabarías siendo cliente y profesional

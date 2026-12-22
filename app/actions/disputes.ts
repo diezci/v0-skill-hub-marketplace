@@ -178,7 +178,7 @@ export async function obtenerMisDisputas() {
 
   const { data, error } = await supabase
     .from("disputas")
-    .select("id, trabajo_id, escrow_id, cliente_id, profesional_id, tipo, motivo, estado, origen, stripe_disputa_id, stripe_disputa_estado, stripe_disputa_plazo, stripe_transfer_reversal_id, resolucion, resultado, fecha_resolucion, created_at")
+    .select("id, trabajo_id, escrow_id, estado_trabajo_previo, cliente_id, profesional_id, tipo, motivo, estado, origen, stripe_disputa_id, stripe_disputa_estado, stripe_disputa_plazo, stripe_transfer_reversal_id, resolucion, resultado, fecha_resolucion, created_at")
     .or(`cliente_id.eq.${user.id},profesional_id.eq.${user.id}`)
     .order("created_at", { ascending: false })
 

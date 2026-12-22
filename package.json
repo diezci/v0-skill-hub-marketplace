@@ -34,7 +34,8 @@
     "test:admin-pagos": "node scripts/test-admin-reembolso.mjs && node scripts/test-admin-pagos-ui.mjs",
     "test:cobros": "node scripts/test-cobros-representacion.mjs && node scripts/test-cobros-representacion-ui.mjs",
     "test:reembolsos": "node scripts/test-stripe-recuperacion.mjs && node scripts/test-reembolsos-ui.mjs && node scripts/test-reembolso-terminal.mjs && node scripts/test-reintento-reembolso-admin.mjs && node scripts/test-reembolso-webhooks.mjs",
-    "test:workflow:prioritarios": "node scripts/test-privacidad-workflow.mjs && node scripts/test-archivos-privados-db.mjs && node scripts/test-archivos-privados.mjs && node scripts/test-sesion-chat.mjs && node scripts/test-adjuntos-lista.mjs && npm run test:reembolsos && node scripts/test-pagos-recovery-integration.mjs && node scripts/test-migrar-adjuntos-privados.mjs && node scripts/test-migrar-adjuntos-adapter.mjs"
+    "test:workflow:prioritarios": "node scripts/test-privacidad-workflow.mjs && node scripts/test-archivos-privados-db.mjs && node scripts/test-archivos-privados.mjs && node scripts/test-sesion-chat.mjs && node scripts/test-adjuntos-lista.mjs && npm run test:reembolsos && node scripts/test-pagos-recovery-integration.mjs && node scripts/test-migrar-adjuntos-privados.mjs && node scripts/test-migrar-adjuntos-adapter.mjs",
+    "test:qa": "node --test scripts/test-qa-privada.mjs scripts/test-solicitud-entrega-oferta.mjs"
   },
   "dependencies": {
     "@capacitor/android": "^8.5.0",

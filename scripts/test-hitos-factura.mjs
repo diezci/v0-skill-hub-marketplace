@@ -37,3 +37,25 @@ test('pending refund is visibly provisional and never becomes a paid future stag
   assert.doesNotMatch(text, /Reembolso registrado/)
   assert.match(text, /Total pendiente de aportar10.560,00/)
 })
+
+test('cancellation stops estimates only for unpaid stages and preserves completed transfers and refunds', async () => {
+  for (const rol of ['cliente', 'proveedor']) {
+    const d = datos(rol)
+    d.trabajo.estado = 'cancelado'
+    d.hitos[1].estado = 'cancelado'
+    d.escrows.push({ id: 'p2', hito_id: 'h2', estado: 'cancelado', fecha_retencion: null })
+    const text = texto(await renderFactura({ datos: d }))
+    assert.match(text, /Contrato cancelado/)
+    assert.match(text, /ConstrucciónCancelado sin pago/)
+    assert.doesNotMatch(text, /Total pendiente de aportar|Neto previsto|Desglose previsto|10.560,00|9120,00/)
+    assert.match(text, rol === 'cliente' ? /Importe cobrado2640,00/ : /Neto liquidado al proveedor2280,00/)
+
+    d.escrows.push({ id: 'p3', hito_id: 'h2', fecha_retencion: '2026-12-10', monto: 10560,
+      comision_cliente: 960, comision_proveedor: 0, pago_neto_proveedor: 0, monto_reembolsado: 9600,
+      estado: 'reembolsado', liquidacion_estado: 'completada' })
+    const refunded = texto(await renderFactura({ datos: d }))
+    assert.match(refunded, /Reembolso registrado9600,00/)
+    assert.match(refunded, rol === 'cliente' ? /Importe cobrado10.560,00/ : /Neto liquidado al proveedor0,00/)
+    assert.doesNotMatch(refunded, /Cancelado sin pago|Total pendiente de aportar|Neto previsto/)
+  }
+})

@@ -73,6 +73,8 @@ export default async function RootLayout({
   // el provider: así el HTML ya sale traducido y `lang` es correcto para
   // lectores de pantalla y buscadores.
   const idioma = await idiomaActual()
+  const modoQA = process.env.DIIME_QA_BUILD
+  const privado = modoQA === "stripe-test" || modoQA === "simulator"
   const actorEmpresaLocal = esEmpresasLocal() ? await obtenerActorEmpresaLocal().catch(() => null) : null
 
   return (
@@ -80,12 +82,17 @@ export default async function RootLayout({
       <body className="font-sans antialiased">
         <ThemeProvider attribute="class" defaultTheme="dark" enableSystem disableTransitionOnChange>
           <IdiomaProvider idioma={idioma}>
+            {privado && (
+              <aside className="bg-amber-200 px-4 py-2 text-center text-sm font-medium text-amber-950">
+                Pruebas privadas · {modoQA === "stripe-test" ? "Stripe TEST" : "Pagos simulados"} · Solo datos ficticios
+              </aside>
+            )}
             <div className="flex flex-col min-h-screen">
               <AppChrome actorEmpresaLocal={actorEmpresaLocal}>{children}</AppChrome>
             </div>
             <Toaster />
-            <RegistrarSW />
-            <CapacitorBridge />
+            {!privado && <RegistrarSW />}
+            {!privado && <CapacitorBridge />}
           </IdiomaProvider>
         </ThemeProvider>
       </body>

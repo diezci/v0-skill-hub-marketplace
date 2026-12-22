@@ -66,6 +66,7 @@ export function BotonesOAuth({
   confirmaMayoriaEdad?: boolean
 }) {
   const t = useT()
+  if (process.env.DIIME_QA_BUILD === "stripe-test" || process.env.DIIME_QA_BUILD === "simulator") return null
   const entrarCon = async (proveedor: "google" | "apple") => {
     if (!aceptaTerminos) {
       onError(t("Acepta los Términos y las Normas de la comunidad para crear una cuenta."))
