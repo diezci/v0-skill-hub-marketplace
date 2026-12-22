@@ -1,0 +1,49 @@
+name: Diime production forms
+on:
+  workflow_dispatch:
+    inputs:
+      pairs:
+        description: Number of customer and professional pairs (1 to 1000)
+        type: number
+        required: true
+        default: 1
+  push:
+    branches: [codex/diime-prueba-produccion-2000]
+    paths:
+      - '.github/workflows/diime-auth-production.yml'
+      - 'scripts/test-auth-production.mjs'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: diime-production-forms
+  cancel-in-progress: false
+
+jobs:
+  public-forms:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install Chromium
+        run: |
+          npm install --prefix "$RUNNER_TEMP/qa" --no-package-lock --ignore-scripts playwright@1.62.1
+          "$RUNNER_TEMP/qa/node_modules/.bin/playwright" install chromium
+          echo "DIIME_PLAYWRIGHT_MODULE=$RUNNER_TEMP/qa/node_modules/playwright/index.mjs" >> "$GITHUB_ENV"
+      - name: Check public forms without forwarding submissions
+        env:
+          DIIME_PAIRS: ${{ github.event_name == 'push' && '1000' || inputs.pairs }}
+        run: node scripts/test-auth-production.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: public-forms
+          path: production-forms.json
+          retention-days: 7
+          if-no-files-found: warn
