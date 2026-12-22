@@ -1,0 +1,34 @@
+name: Diime public registration validation
+on:
+  workflow_dispatch:
+  push:
+    branches: [codex/diime-prueba-produccion-2000]
+    paths:
+      - '.github/workflows/diime-entry-production.yml'
+      - 'scripts/test-production-entry.mjs'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: diime-registration-validation
+  cancel-in-progress: false
+
+jobs:
+  public-forms:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install Chromium
+        run: |
+          npm install --prefix "$RUNNER_TEMP/qa" --no-package-lock --ignore-scripts playwright@1.62.1
+          "$RUNNER_TEMP/qa/node_modules/.bin/playwright" install chromium
+          echo "DIIME_PLAYWRIGHT_MODULE=$RUNNER_TEMP/qa/node_modules/playwright/index.mjs" >> "$GITHUB_ENV"
+      - name: Check public links and rejected inputs
+        run: node scripts/test-production-entry.mjs
